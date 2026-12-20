@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magic: просмотрщик локаций</title>
+<style>
+  :root {
+    --bg: #14161b; --panel: #1b1e25; --line: #2a2e38; --text: #d9dde6; --muted: #8b93a3; --accent: #6ea8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, "Segoe UI", sans-serif;
+         display: grid; grid-template-columns: 280px 1fr 320px; }
+  aside { background: var(--panel); display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  aside.right { border: 0; border-left: 1px solid var(--line); overflow: auto; padding: 14px; display: block; }
+  .search { padding: 10px; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
+  input, select, button { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; font: inherit; }
+  input[type=checkbox] { padding: 0; }
+  button { background: var(--panel); cursor: pointer; }
+  button:hover, button.on { border-color: var(--accent); }
+  #list { overflow: auto; flex: 1; }
+  .room { padding: 7px 12px; cursor: pointer; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  .room:hover { background: #222631; }
+  .room.active { background: #26324a; }
+  main { position: relative; overflow: hidden; min-height: 0; }
+  canvas { width: 100%; height: 100%; display: block; }
+  .bar { position: absolute; top: 10px; left: 10px; display: flex; gap: 8px; align-items: center; }
+  .title { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
+  h2 { font-size: 15px; margin: 0; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 8px; }
+  .muted { color: var(--muted); }
+  .legend { display: grid; gap: 5px; }
+  .legend label, .legend div { display: flex; align-items: center; gap: 8px; }
+  .legend label { cursor: pointer; }
+  .sw { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+  td { padding: 3px 0; vertical-align: top; border-bottom: 1px solid var(--line); word-break: break-word; }
+  td:first-child { color: var(--muted); width: 38%; padding-right: 8px; }
+  .go { color: var(--accent); cursor: pointer; text-decoration: underline; }
+  @media (max-width: 900px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 200px 1fr 200px; }
+    aside.right { border: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <div class="search">
+    <input id="q" placeholder="Название или номер комнаты">
+    <select id="world"></select>
+  </div>
+  <div id="list"></div>
+</aside>
+
+<main>
+  <canvas id="cv"></canvas>
+  <div class="bar">
+    <span class="title" id="title"></span>
+    <button id="mode">Вид: изометрия</button>
+    <button id="art" class="on">Графика: вкл</button>
+    <button id="fit">По центру</button>
+  </div>
+</main>
+
+<aside class="right">
+  <div id="info"></div>
+  <h3>Клетки</h3>
+  <div class="legend" id="legCells"></div>
+  <h3>Слои</h3>
+  <div class="legend" id="legLayers"></div>
+  <h3>Объекты</h3>
+  <div class="legend" id="legObjs"></div>
+</aside>
+
+<script src="data/world.js"></script>
+<script>
+const { grid: N, rooms, legends, tileFiles, modelFiles, bounds } = window.WORLD;
+const byId = new Map(rooms.map(r => [r.id, r]));
+
+// типы ячеек из Data::Schema::Room (CELL_TYPES)
+const CELLS = [
+  ["Непроходимо, не простреливается", "#1a1c22"],
+  ["Непроходимо, простреливается", "#2c4a6b"],
+  ["Проходимо", "#3a4150"],
+  ["Проходимо, зона синих", "#2f6fdb"],
+  ["Проходимо, зона красных", "#d24a4a"],
+  ["Проходимо, не простреливается", "#6b5a2c"],
+];
+const PLAIN = 2;   // обычная проходимая клетка: поверх текстуры не закрашивается
+const CLASSES = {
+  "Room::Exit": ["Выход", "#ffd34d"],
+  "Room::InstanceExit": ["Выход из инстанса", "#ffb020"],
+  "Room::InstanceEntrance": ["Вход в инстанс", "#ff9d2e"],
+  "Room::GroupInstanceEntrance": ["Вход в групповой инстанс", "#ff9d2e"],
+  "Room::SoloInstanceEntrance": ["Вход в соло-инстанс", "#ff9d2e"],
+  "Room::NPC": ["NPC", "#5be3a2"],
+  "Room::Incubator": ["Инкубатор мобов", "#ff7a7a"],
+  "Room::HiddenIncubator": ["Скрытый инкубатор", "#ff9a7a"],
+  "Room::DungeonIncubator": ["Инкубатор подземелья", "#ff4f9a"],
+  "Room::DungeonBossIncubator": ["Инкубатор босса", "#c04fff"],
+  "Room::ActiveObject": ["Активный объект", "#6ec8ff"],
+  "Room::ActiveObjectLandscape": ["Активный ландшафт", "#4fa0d8"],
+  "Room::LootObject": ["Лут", "#e8e86a"],
+  "Room::Landscape": ["Ландшафт", "#7d8a6a"],
+  "Room::Tilesprite": ["Тайлспрайт", "#5a6477"],
+};
+const FALLBACK = ["Другое", "#b0b0b0"];
+const BULKY = ["Room::Landscape", "Room::Tilesprite"];   // тысячи штук: в режиме точек мелкие
+
+// ромб клетки 64x32, как в клиенте (Room.as: sx = 32*(x-y), sy = 16*(x+y))
+const TILE = 64, TILE_H = 32, TOP_MARGIN = 60, MARGIN = 20;
+const MARKER = 6, MARKER_BULKY = 3;   // радиус маркера в пикселях экрана
+const FLOOR_EDGE = 14;                // как в клиенте: тайлы вне внутреннего ромба не рисуются
+const ZONE_ALPHA = 0.35;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const classInfo = c => CLASSES[c] || FALLBACK;
+const inGrid = (x, y) => x >= 0 && y >= 0 && x < N && y < N;
+const drawnFloor = (x, y) => x + y >= FLOOR_EDGE && N - 1 - x + y >= FLOOR_EDGE &&
+  x + N - 1 - y >= FLOOR_EDGE && 2 * (N - 1) - x - y >= FLOOR_EDGE;
+
+const cv = $("cv"), g = cv.getContext("2d");
+const hidden = new Set();
+const layers = { zones: true };
+let room, iso = true, art = true, view = { s: 1, x: 0, y: 0 }, hovered, dragging = false, floor = [];
+
+// ---- картинки: грузятся по мере надобности, после загрузки страница перерисовывается
+const images = new Map();
+let redrawQueued = false;
+function image(file) {
+  if (!file) return null;
+  let img = images.get(file);
+  if (!img) {
+    img = new Image();
+    img.onload = () => { if (!redrawQueued) { redrawQueued = true; requestAnimationFrame(() => { redrawQueued = false; draw(); }); } };
+    img.src = "assets/" + file;
+    images.set(file, img);
+  }
+  return img.complete && img.naturalWidth ? img : null;
+}
+// рамка картинки относительно точки привязки (x, y, w, h), берётся из manifest.json графики
+function place(file, ax, ay) {
+  const img = image(file), b = bounds[file];
+  if (!img) return;
+  g.drawImage(img, ax + (b ? b[0] : -img.width / 2), ay + (b ? b[1] : -img.height), b ? b[2] : img.width, b ? b[3] : img.height);
+}
+
+// ---- список комнат
+$("world").innerHTML = `<option value="">Все миры (${rooms.length})</option>` +
+  [...new Set(rooms.map(r => r.world))].sort().map(w => `<option>${esc(w)}</option>`).join("");
+
+function renderList() {
+  const q = $("q").value.trim().toLowerCase(), world = $("world").value;
+  const items = rooms.filter(r => (!world || r.world === world) &&
+    (!q || String(r.id) === q || r.name.toLowerCase().includes(q) || r.world.toLowerCase().includes(q)));
+  $("list").innerHTML = items.map(r =>
+    `<div class="room${r === room ? " active" : ""}" data-id="${r.id}"><span>${esc(r.name || "(без названия)")}</span><span class="muted">${r.id}</span></div>`).join("");
+}
+$("q").oninput = $("world").onchange = renderList;
+$("list").onclick = e => { const row = e.target.closest(".room"); if (row) openRoom(+row.dataset.id); };
+
+// ---- легенды и сведения
+$("legCells").innerHTML = CELLS.map(([t, c], i) =>
+  `<div><span class="sw" style="background:${c}"></span>${i}: ${t}</div>`).join("");
+$("legLayers").innerHTML =
+  `<label><input type="checkbox" data-layer="zones" checked>Проходимость поверх графики</label>`;
+$("legLayers").onchange = e => { layers[e.target.dataset.layer] = e.target.checked; draw(); };
+
+function renderObjectLegend() {
+  const counts = {};
+  for (const o of room.objects) counts[o.class] = (counts[o.class] || 0) + 1;
+  const classes = Object.keys(counts).sort();
+  $("legObjs").innerHTML = classes.length ? classes.map(k => {
+    const [title, color] = classInfo(k);
+    return `<label><input type="checkbox" data-class="${k}"${hidden.has(k) ? "" : " checked"}>` +
+      `<span class="sw" style="background:${color}"></span>${title} <span class="muted">${counts[k]}</span></label>`;
+  }).join("") : '<span class="muted">Нет объектов</span>';
+}
+$("legObjs").onchange = e => {
+  const k = e.target.dataset.class;
+  e.target.checked ? hidden.delete(k) : hidden.add(k);
+  draw();
+};
+
+const rows = pairs => `<table>${pairs.filter(Boolean).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`;
+
+function showRoom() {
+  const walkable = room.map.join("").replace(/[01]/g, "").length;
+  $("info").innerHTML = `<h2>${esc(room.name || "(без названия)")}</h2><div class="muted">Комната №${room.id}</div>` + rows([
+    ["Мир", esc(room.world)], ["Зона", esc(room.zone)], ["На карте мира", `${room.wx}, ${room.wy}`],
+    ["Кладбище", room.cemetery], ["Проходимых клеток", `${walkable} из ${N * N}`],
+    ["Объектов", room.objects.length], ["Тестовая", room.test ? "да" : "нет"],
+  ]);
+}
+
+function showCell(x, y, objects) {
+  const k = y * N + x, tile = legends[room.tiles[k]], sub = legends[room.subtiles[k]];
+  $("info").innerHTML = `<div class="muted">Клетка ${x}, ${y}</div>` + rows([
+    ["Тип", `${room.map[y][x]}: ${CELLS[room.map[y][x]][0]}`],
+    ["Тайл", esc(tile)], ["Подтайл", esc(sub)],
+  ]) + objects.map(o => {
+    const [title] = classInfo(o.class), target = byId.get(o.dest);
+    return `<h2 style="margin-top:12px">${esc(o.name || title)}</h2><div class="muted">${title} №${o.id}</div>` + rows([
+      ["Класс", o.class], o.model && ["Модель", esc(o.model)],
+      o.dest && ["Ведёт в", target ? `<span class="go" data-go="${o.dest}">№${o.dest} ${esc(target.name)}</span>` : o.dest],
+      ["Скрыт", o.hidden ? "да" : "нет"],
+    ]);
+  }).join("");
+}
+$("info").onclick = e => { if (e.target.dataset.go) openRoom(+e.target.dataset.go); };
+
+function openRoom(id) {
+  room = byId.get(id);
+  hovered = null;
+  // порядок рисования пола: от дальних клеток к ближним
+  floor = [];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) floor.push({ x, y, k: y * N + x });
+  floor.sort((a, b) => a.x + a.y - (b.x + b.y));
+  $("title").textContent = `${room.name || "(без названия)"} | №${room.id} | ${room.world} / ${room.zone}`;
+  renderList(); renderObjectLegend(); showRoom(); fit();
+}
+
+// ---- проекция: клетка -> левый верх её рамки (в виде сверху: левый верх квадрата)
+const project = (x, y) => iso ? [(x - y) * TILE / 2, (x + y) * TILE_H / 2] : [x * TILE, y * TILE];
+const center = (x, y) => { const [px, py] = project(x, y); return iso ? [px + TILE / 2, py + TILE_H / 2] : [px + TILE / 2, py + TILE / 2]; };
+function unproject(px, py) {
+  if (!iso) return [Math.floor(px / TILE), Math.floor(py / TILE)];
+  const u = (px - TILE / 2) / (TILE / 2), v = (py - TILE_H / 2) / (TILE_H / 2);   // u = x-y, v = x+y в центре клетки
+  return [Math.round((v + u) / 2), Math.round((v - u) / 2)];
+}
+function cellShape(x, y) {
+  const [px, py] = project(x, y);
+  return iso
+    ? [[px + TILE / 2, py], [px + TILE, py + TILE_H / 2], [px + TILE / 2, py + TILE_H], [px, py + TILE_H / 2]]
+    : [[px, py], [px + TILE, py], [px + TILE, py + TILE], [px, py + TILE]];
+}
+// сдвиг по высоте: третье число в значении тайла ('Имя_кадр_сдвиг')
+const elevation = legend => Number(legend.split("_")[2]) || 0;
+
+// ---- вид
+function resize() {
+  const dpr = devicePixelRatio || 1, r = cv.getBoundingClientRect();
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function fit() {
+  const { width, height } = cv.getBoundingClientRect();
+  const xs = [], ys = [];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    if (iso && art && !drawnFloor(x, y)) continue;
+    for (const [px, py] of cellShape(x, y)) { xs.push(px); ys.push(py); }
+  }
+  const [minX, minY] = [Math.min(...xs), Math.min(...ys)];
+  const [w, h] = [Math.max(...xs) - minX, Math.max(...ys) - minY];
+  view.s = Math.min((width - 2 * MARGIN) / w, (height - TOP_MARGIN - MARGIN) / h);
+  view.x = (width - w * view.s) / 2 - minX * view.s;
+  view.y = TOP_MARGIN + (height - TOP_MARGIN - h * view.s) / 2 - minY * view.s;
+  draw();
+}
+function path(points) {
+  g.beginPath();
+  points.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y));
+  g.closePath();
+}
+const withArt = () => iso && art;
+
+function drawFloor() {
+  const textured = withArt();
+  for (const { x, y, k } of floor) {
+    if (textured && !drawnFloor(x, y)) continue;
+    const tile = legends[room.tiles[k]], sub = legends[room.subtiles[k]];
+    const [px, py] = project(x, y);
+    const hasArt = textured && (tileFiles[tile] || tileFiles[sub]);
+    if (!hasArt) {   // нет картинки: клетка закрашивается цветом типа
+      path(cellShape(x, y));
+      g.fillStyle = CELLS[room.map[y][x]][1]; g.fill();
+      if (!textured) { g.strokeStyle = "#0008"; g.lineWidth = 1 / view.s; g.stroke(); }
+      continue;
+    }
+    place(tileFiles[sub], px, py - elevation(sub));
+    place(tileFiles[tile], px, py + elevation(tile));
+  }
+  if (!textured || !layers.zones) return;
+  for (const { x, y } of floor) {
+    const type = room.map[y][x];
+    if (type === PLAIN || !drawnFloor(x, y)) continue;
+    path(cellShape(x, y));
+    g.globalAlpha = ZONE_ALPHA; g.fillStyle = CELLS[type][1]; g.fill(); g.globalAlpha = 1;
+  }
+}
+
+function drawObjects() {
+  const list = room.objects.filter(o => !hidden.has(o.class)).sort((a, b) => a.x + a.y - (b.x + b.y) || a.y - b.y);
+  for (const o of list) {
+    const [cx, cy] = center(o.x, o.y), file = withArt() && modelFiles[o.model];
+    if (file && image(file)) { place(file, cx, cy); }
+    else {
+      g.beginPath();
+      g.arc(cx, cy, (BULKY.includes(o.class) ? MARKER_BULKY : MARKER) / view.s, 0, 2 * Math.PI);
+      g.fillStyle = classInfo(o.class)[1]; g.fill();
+    }
+    if (o === hovered) {
+      path(cellShape(o.x, o.y));
+      g.strokeStyle = "#fff"; g.lineWidth = 2 / view.s; g.stroke();
+    }
+  }
+}
+
+function draw() {
+  const { width, height } = cv.getBoundingClientRect();
+  g.save();
+  g.clearRect(0, 0, width, height);
+  g.translate(view.x, view.y); g.scale(view.s, view.s);
+  drawFloor();
+  drawObjects();
+  g.restore();
+}
+
+// ---- мышь
+function cellAt(e) {
+  const r = cv.getBoundingClientRect();
+  const [x, y] = unproject((e.clientX - r.left - view.x) / view.s, (e.clientY - r.top - view.y) / view.s);
+  return { x, y, objects: room.objects.filter(o => !hidden.has(o.class) && o.x === x && o.y === y) };
+}
+cv.onmousedown = () => dragging = true;
+addEventListener("mouseup", () => dragging = false);
+cv.onmousemove = e => {
+  if (dragging) { view.x += e.movementX; view.y += e.movementY; return draw(); }
+  const { x, y, objects } = cellAt(e);
+  hovered = objects[0];
+  inGrid(x, y) ? showCell(x, y, objects) : showRoom();
+  draw();
+};
+cv.onwheel = e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), k = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  const [mx, my] = [e.clientX - r.left, e.clientY - r.top];
+  view.x = mx - (mx - view.x) * k; view.y = my - (my - view.y) * k; view.s *= k;
+  draw();
+};
+cv.ondblclick = e => {
+  const exit = cellAt(e).objects.find(o => byId.has(o.dest));
+  if (exit) openRoom(exit.dest);
+};
+
+$("mode").onclick = () => {
+  iso = !iso;
+  $("mode").textContent = iso ? "Вид: изометрия" : "Вид: сверху";
+  fit();
+};
+$("art").onclick = () => {
+  art = !art;
+  $("art").textContent = art ? "Графика: вкл" : "Графика: выкл";
+  $("art").classList.toggle("on", art);
+  fit();
+};
+$("fit").onclick = fit;
+addEventListener("resize", () => { resize(); fit(); });
+
+resize();
+openRoom(rooms[0].id);
+</script>
+</body>
+</html>
