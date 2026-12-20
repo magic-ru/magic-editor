@@ -1,9 +1,11 @@
+import { BranchEditor } from "./BranchEditor"
 import { useId, useState } from "react"
-import { Gift, Plus, Trash2, ArrowDown, ArrowUp } from "lucide-react"
+import { Gift, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Picker } from "./Picker"
+import { goalProblem } from "./goals"
 import {
   kinds,
   objective,
@@ -12,7 +14,6 @@ import {
   nameOf,
   type Choices,
   type Project,
-  type Answer,
   type Kind,
 } from "./model"
 
@@ -221,24 +222,7 @@ function Basics({ p, choices, update }: Props) {
     </>
   )
 }
-const actions = {
-  accept: "Принять задание",
-  more: "Показать ещё реплику",
-  exit: "Завершить разговор",
-}
 function Dialogue({ p, choices, update }: Props) {
-  const patch = (i: number, fields: Partial<Answer>) =>
-    update({
-      answers: p.answers.map((a, index) =>
-        i === index ? { ...a, ...fields } : a
-      ),
-    })
-  const move = (i: number, n: number) => {
-    const answers = p.answers.slice()
-    const current = answers.splice(i, 1)[0]
-    answers.splice(n, 0, current)
-    update({ answers })
-  }
   return (
     <>
       <Text
@@ -254,86 +238,10 @@ function Dialogue({ p, choices, update }: Props) {
         max={4096}
         change={(startText) => update({ startText })}
       />
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Ответы игрока</h3>
-        <span className="text-xs text-muted-foreground">
-          {p.answers.length} из 8
-        </span>
-      </div>
-      {p.answers.map((a, i) => (
-        <div key={i} className="grid gap-3 rounded-xl border bg-card p-4">
-          <div className="flex items-center gap-1">
-            <span className="mr-auto text-xs font-medium text-muted-foreground">
-              Вариант {i + 1}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Поднять ответ"
-              disabled={!i}
-              onClick={() => move(i, i - 1)}
-            >
-              <ArrowUp />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Опустить ответ"
-              disabled={i === p.answers.length - 1}
-              onClick={() => move(i, i + 1)}
-            >
-              <ArrowDown />
-            </Button>
-            <Remove
-              label={"Удалить ответ " + (i + 1)}
-              click={() =>
-                update({ answers: p.answers.filter((_, idx) => idx !== i) })
-              }
-            />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_13rem]">
-            <Text
-              label="Текст ответа"
-              value={a.text}
-              hint="Слова игрока"
-              change={(text) => patch(i, { text })}
-            />
-            <Menu
-              label="Что произойдёт"
-              value={a.action}
-              options={actions}
-              change={(v) => patch(i, { action: v as Answer["action"] })}
-            />
-          </div>
-          {a.action === "more" && (
-            <>
-              <Text
-                label="Пояснение NPC"
-                value={a.reply}
-                change={(reply) => patch(i, { reply })}
-                rows={2}
-                max={4096}
-              />
-              <p className="text-xs text-muted-foreground">
-                После пояснения игрок увидит варианты принятия и выхода.
-              </p>
-            </>
-          )}
-        </div>
-      ))}
-      <Button
-        className="w-full border-dashed"
-        variant="outline"
-        disabled={p.answers.length >= 8}
-        onClick={() =>
-          update({
-            answers: [...p.answers, { text: "", action: "more", reply: "" }],
-          })
-        }
-      >
-        <Plus />
-        Добавить ответ
-      </Button>
+      <BranchEditor
+        answers={p.answers}
+        onChange={(answers) => update({ answers })}
+      />
     </>
   )
 }
@@ -361,14 +269,18 @@ function Objectives({ p, choices, update }: Props) {
                 }
               />
             </div>
-            {t.kind !== "Map" && (
+            {targets(choices, t.kind).length > 0 && (
               <Picker
                 label={
                   t.kind === "FindLocation"
                     ? "Локация"
                     : t.kind === "KillMob"
                       ? "Монстр"
-                      : "Предмет"
+                      : t.kind === "Dialog"
+                        ? "Персонаж"
+                        : t.kind === "AbilityQuest"
+                          ? "Боевое умение"
+                          : "Предмет"
                 }
                 options={targets(choices, t.kind)}
                 value={t.target}
@@ -400,25 +312,133 @@ function Objectives({ p, choices, update }: Props) {
                 />
               )}
             </div>
+            {t.kind === "KillMobLevel" && (
+              <Amount
+                label="Разница уровней монстра и игрока"
+                min={0}
+                max={1000}
+                value={t.levelDiff ?? 0}
+                change={(levelDiff) => set({ levelDiff })}
+              />
+            )}
+            {(t.kind === "CollectQuest" || t.kind === "CollectHiddenQuest") && (
+              <>
+                <Picker
+                  label="Монстр, с которого выпадает предмет"
+                  options={choices.monsters}
+                  value={t.monster ?? ""}
+                  onPick={(monster) => set({ monster })}
+                  placeholder="Найти монстра"
+                />
+                <Amount
+                  label="Шанс выпадения, %"
+                  min={1}
+                  max={100}
+                  value={t.probability ?? 50}
+                  change={(probability) => set({ probability })}
+                />
+              </>
+            )}
+            {t.kind === "Dialog" && (
+              <Text
+                label="Ответ игрока для зачёта"
+                value={t.line ?? ""}
+                change={(line) => set({ line })}
+                hint="Фраза в корневом диалоге NPC"
+              />
+            )}
+            {t.kind === "CollectHiddenQuest" && (
+              <p className="text-sm text-muted-foreground">
+                Прогресс виден в журнале. Добыча не занимает место в инвентаре.
+              </p>
+            )}
+            {t.kind === "AbilityQuest" && (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Одно свободное умение на квест. Каждый поражённый противник
+                  засчитывается отдельно. Убедитесь, что класс игрока может
+                  изучить умение.
+                </p>
+                <Picker
+                  label="По кому применить · необязательно"
+                  value={t.monster || ""}
+                  options={choices.monsters}
+                  placeholder="Любой противник"
+                  onPick={(monster) => set({ monster })}
+                />
+                {t.monster && (
+                  <Button variant="ghost" onClick={() => set({ monster: "" })}>
+                    Любой противник
+                  </Button>
+                )}
+              </>
+            )}
+            {goalProblem(t) && (
+              <p role="alert" className="text-sm text-destructive">
+                {goalProblem(t)}
+              </p>
+            )}
           </div>
         )
       })}
       {add || p.objectives.length === 0 ? (
         <div className="grid gap-2 sm:grid-cols-2">
-          {(Object.keys(kinds) as Kind[]).map((k) => (
-            <Button
-              variant="outline"
-              className="h-12 justify-start"
-              key={k}
-              onClick={() => {
-                update({ objectives: [...p.objectives, objective(k)] })
-                setAdd(false)
-              }}
-            >
-              <Plus />
-              {kinds[k]}
-            </Button>
-          ))}
+          {(["Путешествие", "Бой", "Предметы", "Арена и турниры"] as const).map(
+            (group) => {
+              const groupKinds: Kind[] =
+                group === "Путешествие"
+                  ? ["Dialog", "FindLocation", "Map"]
+                  : group === "Бой"
+                    ? [
+                        "KillMob",
+                        "KillMobLevel",
+                        "AbilityQuest",
+                        "SpellUpgrade",
+                      ]
+                    : group === "Предметы"
+                      ? [
+                          "CollectQuest",
+                          "CollectHiddenQuest",
+                          "BuyItem",
+                          "WearItem",
+                          "SellItem",
+                          "ItemAdd",
+                          "ItemUpgrade",
+                        ]
+                      : [
+                          "PartArena",
+                          "WinArena",
+                          "WinArenaRow",
+                          "PartTourney",
+                          "WinTourney",
+                          "PrizeTourney",
+                        ]
+              return (
+                <section
+                  className="col-span-full grid gap-2 sm:grid-cols-2"
+                  key={group}
+                >
+                  <h3 className="col-span-full text-sm font-semibold text-muted-foreground">
+                    {group}
+                  </h3>
+                  {groupKinds.map((k) => (
+                    <Button
+                      variant="outline"
+                      className="h-12 justify-start"
+                      key={k}
+                      onClick={() => {
+                        update({ objectives: [...p.objectives, objective(k)] })
+                        setAdd(false)
+                      }}
+                    >
+                      <Plus />
+                      {kinds[k]}
+                    </Button>
+                  ))}
+                </section>
+              )
+            }
+          )}
         </div>
       ) : (
         <Button

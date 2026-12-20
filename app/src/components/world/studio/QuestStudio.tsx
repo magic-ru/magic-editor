@@ -342,14 +342,24 @@ export function QuestStudio({
             </div>
             {options && (
               <div className="mt-7 border-t pt-5 lg:hidden">
-                <Preview key={step} p={p} step={step} choices={options} />
+                <Preview
+                  key={JSON.stringify([step, p.answers, p.objectives])}
+                  p={p}
+                  step={step}
+                  choices={options}
+                />
               </div>
             )}
           </div>
         </div>
         {options && (
           <aside className="hidden w-[310px] shrink-0 overflow-y-auto border-l bg-muted/15 p-5 lg:block xl:w-[355px]">
-            <Preview key={step} p={p} step={step} choices={options} />
+            <Preview
+              key={JSON.stringify([step, p.answers, p.objectives])}
+              p={p}
+              step={step}
+              choices={options}
+            />
           </aside>
         )}
       </div>

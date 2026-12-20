@@ -1,3 +1,6 @@
+import { goalProblem, type Kind } from "./goals"
+import { branchProblem } from "./branches"
+export { kinds, objective, counted, targets, type Kind } from "./goals"
 import { command } from "@/lib/catalog-api"
 
 export interface Option {
@@ -8,20 +11,20 @@ export interface Option {
   kind?: string | null
 }
 export type Choices = Record<
-  "npcs" | "items" | "monsters" | "rooms" | "quests",
+  | "abilities"
+  | "questItems"
+  | "npcs"
+  | "items"
+  | "monsters"
+  | "rooms"
+  | "quests",
   Option[]
 >
-export const kinds = {
-  Map: "Открыть карту мира",
-  FindLocation: "Посетить локацию",
-  KillMob: "Победить монстра",
-  ItemAdd: "Получить предмет",
-  WearItem: "Надеть предмет",
-  BuyItem: "Купить предмет",
-  SellItem: "Продать предмет",
-} as const
-export type Kind = keyof typeof kinds
 export type Objective = {
+  levelDiff?: number
+  monster?: string
+  probability?: number
+  line?: string
   kind: Kind
   target: string
   count: number
@@ -31,6 +34,7 @@ export type Answer = {
   text: string
   action: "accept" | "more" | "exit"
   reply: string
+  children?: Answer[]
 }
 export interface Project {
   title: string
@@ -66,12 +70,6 @@ export const createId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) =>
     n.toString(16).padStart(2, "0")
   ).join("")
-export const objective = (kind: Kind): Objective => ({
-  kind,
-  target: "",
-  count: 1,
-  label: kinds[kind],
-})
 export function blank(): Project {
   return {
     title: "",
@@ -96,16 +94,6 @@ export function blank(): Project {
 }
 export const nameOf = (options: Option[], id: string) =>
   options.find((o) => o.id === id)?.name ?? ""
-export function targets(choices: Choices, kind: Kind) {
-  if (kind === "Map") return []
-  if (kind === "FindLocation") return choices.rooms
-  if (kind === "KillMob") return choices.monsters
-  if (kind === "WearItem")
-    return choices.items.filter((o) => o.kind === "Item::Equipment")
-  return choices.items
-}
-export const counted = (kind: Kind) =>
-  !["Map", "FindLocation", "WearItem"].includes(kind)
 export const steps = ["Начало", "Диалог", "Цели", "Сдача", "Награда"]
 export function issues(p: Project) {
   const valid = (n: number, min: number, max: number) =>
@@ -126,26 +114,12 @@ export function issues(p: Project) {
       ? "Напишите первый вопрос игрока"
       : !p.startText.trim()
         ? "Напишите реплику NPC"
-        : !p.answers.some((a) => a.action === "accept")
-          ? "Добавьте ответ, который запускает задание"
-          : p.answers.some(
-                (a) =>
-                  !a.text.trim() || (a.action === "more" && !a.reply.trim())
-              )
-            ? "Заполните тексты ответов и пояснений"
-            : new Set(p.answers.map((a) => a.text.trim().toLowerCase()))
-                  .size !== p.answers.length
-              ? "Ответы игрока должны отличаться"
-              : "",
-    !p.objectives.length
-      ? "Добавьте хотя бы одну цель"
-      : p.objectives.some((t) => t.kind !== "Map" && !t.target)
-        ? "Выберите цель по названию"
-        : p.objectives.some(
-              (t) => !t.label.trim() || !valid(t.count, 1, 1000000)
-            )
-          ? "Проверьте текст и количество в каждой цели"
-          : "",
+        : branchProblem(p.answers),
+    p.objectives.filter((o) => o.kind === "AbilityQuest").length > 1
+      ? "Выберите одно умение для этого квеста"
+      : !p.objectives.length
+        ? "Добавьте хотя бы одну цель"
+        : (p.objectives.map(goalProblem).find(Boolean) ?? ""),
     !p.finisher
       ? "Выберите, кому сдавать квест"
       : ![p.turnIn, p.finishText, p.claim].every((s) => s.trim())

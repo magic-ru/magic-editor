@@ -29,7 +29,15 @@ describe("Конструктор квестов", () => {
       { id: "1", name: "Кольцо", detail: "", kind: "Item::Equipment" },
       { id: "2", name: "Свиток", detail: "", kind: "Item::Cast" },
     ]
-    const c: Choices = { items, npcs: [], quests: [], rooms: [], monsters: [] }
+    const c: Choices = {
+      abilities: [{ id: "1", name: "Удар", detail: "Воин" }],
+      questItems: [],
+      items,
+      npcs: [],
+      quests: [],
+      rooms: [],
+      monsters: [],
+    }
     expect(targets(c, "WearItem")).toEqual(items.slice(0, 1))
     expect(targets(c, "BuyItem")).toEqual(items)
   })

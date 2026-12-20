@@ -12,6 +12,26 @@ import { cn } from "@/lib/utils"
 import { nameOf, ready, type Project, type Choices } from "./model"
 import { EntityImage } from "../EntityImage"
 
+type BranchAnswer = Project["answers"][number]
+
+export function answersAt(answers: BranchAnswer[], path: number[]) {
+  let node = answers
+  let selected: BranchAnswer | undefined
+  for (const index of path) {
+    selected = node[index]
+    if (!selected || selected.action !== "more")
+      return { reply: "", answers: [] as BranchAnswer[] }
+    node = selected.children?.length ? selected.children : answers
+  }
+  return {
+    reply: selected?.reply ?? "",
+    answers:
+      path.length && !selected?.children?.length
+        ? node.filter((answer) => answer.action !== "more")
+        : node,
+  }
+}
+
 export function Preview({
   p,
   choices,
@@ -35,7 +55,7 @@ export function Preview({
             : "paid"
   )
   const [done, setDone] = useState<number[]>([])
-  const [more, setMore] = useState<number | null>(null)
+  const [branch, setBranch] = useState<number[]>([])
   const complete = scene === "finish" || (scene === "work" && ready(p, done))
   const handing = complete || scene === "work" || scene === "paid"
   const npc = choices.npcs.find(
@@ -44,7 +64,7 @@ export function Preview({
   const reset = () => {
     setScene("offer")
     setDone([])
-    setMore(null)
+    setBranch([])
   }
   const action =
     "w-full rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-left text-sm text-amber-800 hover:bg-amber-500/15 dark:text-amber-200 disabled:opacity-40"
@@ -87,27 +107,32 @@ export function Preview({
           )}
           {scene === "talk" && (
             <>
-              <p className="mb-1 leading-relaxed break-words whitespace-pre-wrap">
-                {(more === null ? p.startText : p.answers[more]?.reply) ||
-                  "Здесь появится реплика NPC"}
-              </p>
-              {p.answers.map((a, i) =>
-                a.action === "more" && more !== null ? null : (
-                  <button
-                    key={i}
-                    className={action}
-                    onClick={() =>
-                      a.action === "accept"
-                        ? setScene("work")
-                        : a.action === "more"
-                          ? setMore(i)
-                          : reset()
-                    }
-                  >
-                    {a.text || "Ответ игрока"}
-                  </button>
+              {(() => {
+                const current = answersAt(p.answers as BranchAnswer[], branch)
+                return (
+                  <>
+                    <p className="mb-1 leading-relaxed break-words whitespace-pre-wrap">
+                      {(branch.length ? current.reply : p.startText) ||
+                        "Здесь появится реплика NPC"}
+                    </p>
+                    {current.answers.map((a, i) => (
+                      <button
+                        key={`${branch.join(".")}-${i}`}
+                        className={action}
+                        onClick={() =>
+                          a.action === "accept"
+                            ? setScene("work")
+                            : a.action === "more"
+                              ? setBranch([...branch, i])
+                              : reset()
+                        }
+                      >
+                        {a.text || "Ответ игрока"}
+                      </button>
+                    ))}
+                  </>
                 )
-              )}
+              })()}
             </>
           )}
           {scene === "work" && (
