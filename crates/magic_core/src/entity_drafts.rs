@@ -28,6 +28,7 @@ pub enum DraftError {
 }
 
 pub fn initialize(db: &Connection) -> rusqlite::Result<()> {
+    crate::quest_studio::initialize(db)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS entity_drafts(\
          entity_table TEXT NOT NULL, entity_id TEXT NOT NULL, attributes TEXT NOT NULL, revision TEXT NOT NULL,\

@@ -9,6 +9,8 @@ pub mod model;
 pub mod quest_validation;
 pub mod quest_route;
 pub mod quest_export;
+pub mod quest_studio;
+pub(crate) mod quest_writer;
 pub mod rle;
 pub mod store;
 pub mod validate;

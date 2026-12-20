@@ -16,6 +16,7 @@ struct Change {
     attrs: Value,
     revision: String,
     source: Option<String>,
+    slot: Option<i64>,
 }
 
 fn changes(db: &Connection) -> Result<Vec<Change>> {
@@ -37,19 +38,48 @@ fn changes(db: &Connection) -> Result<Vec<Change>> {
             ))
         })
         .map_err(|e| e.to_string())?;
-    rows.map(|row| {
-        let (table, id, attrs, revision, source) = row.map_err(|e| e.to_string())?;
-        let attrs = serde_json::from_str(&attrs)
-            .map_err(|_| format!("{table} {id}: повреждён черновик"))?;
-        Ok(Change {
-            table,
-            id,
-            attrs,
-            revision,
-            source,
+    let mut all: Vec<Change> = rows
+        .map(|row| {
+            let (table, id, attrs, revision, source) = row.map_err(|e| e.to_string())?;
+            let attrs = serde_json::from_str(&attrs)
+                .map_err(|_| format!("{table} {id}: повреждён черновик"))?;
+            Ok::<Change, String>(Change {
+                table,
+                id,
+                attrs,
+                revision,
+                source,
+                slot: None,
+            })
         })
-    })
-    .collect()
+        .collect::<Result<_>>()?;
+    let mut stmt = db
+        .prepare("SELECT id,project,revision,roots,slot FROM quest_projects ORDER BY slot")
+        .map_err(|e| e.to_string())?;
+    let projects = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, String>(1)?,
+                r.get(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    for project in projects {
+        let (id, content, revision, roots, slot) = project.map_err(|e| e.to_string())?;
+        let attrs: Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+        all.push(Change {
+            table: "quest_projects".into(),
+            id,
+            revision,
+            attrs,
+            source: Some(roots),
+            slot: Some(slot),
+        });
+    }
+    Ok(all)
 }
 
 fn summary(rows: &[Change]) -> Value {
@@ -57,7 +87,7 @@ fn summary(rows: &[Change]) -> Value {
     let mut records = Vec::new();
     for row in rows {
         hash.update(json!([row.table, row.id, row.revision, row.source, row.attrs]).to_string());
-        records.push(json!({"table":row.table,"id":row.id,"label":row.attrs.get("text").or_else(||row.attrs.get("name"))}));
+        records.push(json!({"table":row.table,"id":row.id,"label":row.attrs.get("title").or_else(||row.attrs.get("text")).or_else(||row.attrs.get("name"))}));
     }
     json!({"records":records,"revision":hex::encode(hash.finalize())})
 }
@@ -164,7 +194,8 @@ fn build(source: &Path, file: &Path, rows: &[Change]) -> Result<()> {
     drop(src);
     let catalog = Catalog::open_read_only(file).map_err(|e| e.to_string())?;
     let mut checked = Vec::new();
-    for row in rows {
+    let existing = rows.iter().filter(|r| r.slot.is_none());
+    for row in existing.clone() {
         let record = catalog
             .record(&row.table, &row.id)
             .map_err(|e| e.to_string())?;
@@ -191,11 +222,35 @@ fn build(source: &Path, file: &Path, rows: &[Change]) -> Result<()> {
         .map_err(|e| e.to_string())?;
     let tx = output.transaction().map_err(|e| e.to_string())?;
     let mut effective = Vec::new();
-    for (row, record) in rows.iter().zip(&checked) {
+    for (row, record) in existing.clone().zip(&checked) {
         effective
             .push(apply(&tx, row, record).map_err(|e| format!("{} {}: {e}", row.table, row.id))?);
     }
-    for (row, attrs) in rows.iter().zip(&effective) {
+    let parents = rows
+        .iter()
+        .filter(|r| r.slot.is_some())
+        .map(|r| {
+            (
+                r.id.clone(),
+                r.attrs["previous"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    for row in rows.iter().filter(|r| r.slot.is_some()) {
+        let roots = crate::quest_studio::validate(&tx, &row.id, &row.attrs, &parents)?;
+        if Some(&roots) != row.source.as_ref() {
+            return Err(format!(
+                "{}: изменился диалог NPC. Откройте и сохраните квест заново.",
+                row.id
+            ));
+        }
+        let slot = row
+            .slot
+            .filter(|s| (1..=990000).contains(s))
+            .ok_or("Некорректный диапазон диалогов")?;
+        crate::quest_writer::write(&tx, &row.id, &row.attrs, 1_000_000 + slot * 1000)?;
+    }
+    for (row, attrs) in existing.zip(&effective) {
         quest_validation::validate(&tx, &row.table, &row.id, attrs)
             .map_err(|e| format!("{} {}: {e}", row.table, row.id))?;
     }
