@@ -51,7 +51,7 @@ export type CatalogGraph = {
   warnings: { message: string }[]
 }
 
-const command = <T>(name: string, args: Record<string, unknown> = {}) =>
+export const command = <T>(name: string, args: Record<string, unknown> = {}) =>
   isTauri() ? invoke<T>(name, args) : browserCommand<T>(name, args)
 
 export const catalogTables = () => command<CatalogTable[]>("catalog_tables")

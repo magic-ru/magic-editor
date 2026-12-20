@@ -106,7 +106,9 @@ export function QuestExport({ disabled }: { disabled: boolean }) {
                   {plan.records.map((r) => (
                     <li className="py-2" key={r.table + ":" + r.id}>
                       <div>
-                        {TABLE_LABELS[r.table] ?? r.table} · {r.id}
+                        {r.table === "quest_projects"
+                          ? "Новый квест"
+                          : (TABLE_LABELS[r.table] ?? r.table) + " · " + r.id}
                       </div>
                       <div className="line-clamp-2 text-muted-foreground">
                         {r.label}

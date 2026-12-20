@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react"
 import {
+  Plus,
   ChevronLeft,
   ChevronRight,
   Keyboard,
@@ -59,6 +60,8 @@ import {
   EntityDetail,
   type EntityDetailHandle,
 } from "@/components/world/EntityDetail"
+import { QuestStudio } from "./studio/QuestStudio"
+import { listProjects, type Saved } from "./studio/model"
 import { EntityImage } from "@/components/world/EntityImage"
 import { CatalogFilters, FACET_FIELDS } from "@/components/world/CatalogFilters"
 import { WorldSectionMenu } from "@/components/world/WorldSectionMenu"
@@ -104,6 +107,23 @@ export function WorldWorkspace({ children }: { children: ReactNode }) {
   const [tablesError, setTablesError] = useState("")
   const [tablesBusy, setTablesBusy] = useState(true)
   const [selected, setSelected] = useState<CatalogLink | null>(null)
+  const [projects, setProjects] = useState<Saved[]>([])
+  const [studio, setStudio] = useState<Saved | "new" | null>(null)
+  useEffect(() => {
+    if (section !== "Квесты" || studio) return
+    let current = true
+    void listProjects().then(
+      (rows) => {
+        if (current) setProjects(rows)
+      },
+      () => {
+        if (current) toast.error("Не удалось загрузить новые квесты")
+      }
+    )
+    return () => {
+      current = false
+    }
+  }, [section, studio])
   const [query, setQuery] = useState("")
   const [filters, setFilters] = useState<Filters>({})
   const [rankClass, setRankClass] = useState("Rank::Reputation")
@@ -341,6 +361,7 @@ export function WorldWorkspace({ children }: { children: ReactNode }) {
     if (next === section) return
     runNavigation(() => {
       setEntityDirty(false)
+      setStudio(null)
       setSection(next)
       setTableName("")
       setSelected(null)
@@ -515,6 +536,21 @@ export function WorldWorkspace({ children }: { children: ReactNode }) {
                 <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
                   Magic Editor
                 </h1>
+                {editable && section === "Квесты" && !studio && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      runNavigation(() => {
+                        setEntityDirty(false)
+                        setSelected(null)
+                        setStudio("new")
+                      })
+                    }
+                  >
+                    <Plus />
+                    Новый квест
+                  </Button>
+                )}
                 {!isTauri() && getWebRole() === "viewer" && (
                   <Badge variant="secondary">только просмотр</Badge>
                 )}
@@ -535,300 +571,398 @@ export function WorldWorkspace({ children }: { children: ReactNode }) {
                   {theme === "light" ? <Moon /> : <Sun />}
                 </Button>
               </header>
-              <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(18rem,23rem)_minmax(0,1fr)] xl:grid-cols-[25rem_minmax(0,1fr)]">
-                <section
-                  aria-label="Список записей"
-                  className={cn(
-                    "flex min-h-0 min-w-0 flex-col md:border-r",
-                    selected && "hidden md:flex"
-                  )}
-                >
-                  <div className="flex shrink-0 flex-col gap-3 p-3">
-                    <FieldGroup className="gap-3">
-                      <Field>
-                        <FieldLabel htmlFor="catalog-table">Каталог</FieldLabel>
-                        <Select
-                          value={activeTable?.name ?? ""}
-                          disabled={!activeTables.length}
-                          onValueChange={(value) =>
-                            runNavigation(() => {
-                              setTableName(value)
-                              setSelected(null)
-                              setEntityDirty(false)
-                              setOffset(0)
-                              setQuery("")
-                              setFilters({})
-                              setRows([])
-                            })
-                          }
-                        >
-                          <SelectTrigger id="catalog-table" className="w-full">
-                            <SelectValue placeholder="Нет таблиц" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectGroup>
-                              {activeTables.map((table) => (
-                                <SelectItem key={table.name} value={table.name}>
-                                  {table.name === "ranks"
-                                    ? section
-                                    : (TABLE_LABELS[table.name] ?? table.label)}
-                                </SelectItem>
-                              ))}
-                            </SelectGroup>
-                          </SelectContent>
-                        </Select>
-                      </Field>
-                      <Field>
-                        <FieldLabel htmlFor="catalog-query">Поиск</FieldLabel>
-                        <Input
-                          id="catalog-query"
-                          type="search"
-                          value={query}
-                          placeholder="Название или номер…"
-                          onChange={(event) => {
-                            setQuery(event.target.value)
-                            setOffset(0)
-                          }}
-                        />
-                      </Field>
-                      {activeTable?.name === "ranks" &&
-                        section === "Репутации" && (
-                          <Field>
-                            <FieldLabel htmlFor="rank-class">
-                              Вид ранга
-                            </FieldLabel>
-                            <Select
-                              value={rankClass}
-                              onValueChange={(value) => {
-                                setRankClass(value)
-                                setOffset(0)
-                                setFilters({})
-                              }}
-                            >
-                              <SelectTrigger id="rank-class" className="w-full">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectGroup>
-                                  <SelectItem value="Rank::Reputation">
-                                    Репутации
-                                  </SelectItem>
-                                  <SelectItem value="Rank::PvP">
-                                    PvP-ранг · просмотр
-                                  </SelectItem>
-                                  {!["Rank::Reputation", "Rank::PvP"].includes(
-                                    rankClass
-                                  ) && (
-                                    <SelectItem value={rankClass}>
-                                      {rankClass}
-                                    </SelectItem>
-                                  )}
-                                </SelectGroup>
-                              </SelectContent>
-                            </Select>
-                          </Field>
-                        )}
-                    </FieldGroup>
-                    <CatalogFilters
-                      facets={facets}
-                      values={filters}
-                      onChange={(value) => {
-                        setFilters(value)
-                        setOffset(0)
-                      }}
-                    />
-                    {facetsError && (
-                      <p className="text-xs text-muted-foreground">
-                        Фильтры недоступны: {facetsError}
-                      </p>
+              {studio && editable && section === "Квесты" ? (
+                <QuestStudio
+                  ref={detail}
+                  saved={studio === "new" ? undefined : studio}
+                  projects={projects}
+                  onDirtyChange={setEntityDirty}
+                  onBack={() =>
+                    runNavigation(() => {
+                      setStudio(null)
+                      setEntityDirty(false)
+                    })
+                  }
+                  onSaved={(item) => {
+                    setProjects((rows) => [
+                      item,
+                      ...rows.filter((q) => q.id !== item.id),
+                    ])
+                    setStudio(item)
+                  }}
+                  onDelete={(id) => {
+                    setProjects((rows) => rows.filter((q) => q.id !== id))
+                    setStudio(null)
+                    setEntityDirty(false)
+                  }}
+                />
+              ) : (
+                <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(18rem,23rem)_minmax(0,1fr)] xl:grid-cols-[25rem_minmax(0,1fr)]">
+                  <section
+                    aria-label="Список записей"
+                    className={cn(
+                      "flex min-h-0 min-w-0 flex-col md:border-r",
+                      selected && "hidden md:flex"
                     )}
-                    {assetsError && (
-                      <p className="text-xs text-muted-foreground">
-                        Графика недоступна: {assetsError}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-y px-3 py-2">
-                    <span className="text-xs text-muted-foreground">
-                      {total.toLocaleString("ru-RU")} записей
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label="Обновить список"
-                      disabled={listBusy}
-                      onClick={() => setRefresh((value) => value + 1)}
-                    >
-                      <RefreshCw />
-                    </Button>
-                  </div>
-                  <div
-                    ref={listContainer}
-                    className="min-h-0 flex-1 overflow-y-auto"
-                    aria-busy={listBusy}
                   >
-                    {tablesError ? (
-                      <CatalogEmpty
-                        title="Каталог недоступен"
-                        message={tablesError}
-                        retry={() => void refreshTables()}
-                      />
-                    ) : tablesBusy || listBusy ? (
-                      <div
-                        role="status"
-                        aria-label="Загружаем список"
-                        className="flex flex-col gap-3 p-3"
-                      >
-                        {Array.from({ length: 8 }, (_, index) => (
-                          <div key={index} className="flex items-center gap-3">
-                            <Skeleton className="size-10 shrink-0" />
-                            <div className="flex flex-1 flex-col gap-2">
-                              <Skeleton className="h-3 w-4/5" />
-                              <Skeleton className="h-3 w-2/5" />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : listError ? (
-                      <CatalogEmpty
-                        title="Не удалось загрузить записи"
-                        message={listError}
-                        retry={() => setRefresh((value) => value + 1)}
-                      />
-                    ) : !activeTable ? (
-                      <CatalogEmpty
-                        title="Нет данных раздела"
-                        message="Подходящие таблицы не найдены в исходной базе."
-                      />
-                    ) : rows.length ? (
-                      <ul className="divide-y" aria-label="Записи каталога">
-                        {rows.map((row) => (
-                          <li key={row.id}>
-                            <button
-                              type="button"
-                              data-record-id={row.id}
-                              aria-current={
-                                selected?.table === activeTable.name &&
-                                selected.id === row.id
-                                  ? "true"
-                                  : undefined
-                              }
-                              className={cn(
-                                "flex min-h-12 w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent focus-visible:outline-ring",
-                                selected?.table === activeTable.name &&
-                                  selected.id === row.id &&
-                                  "bg-accent"
-                              )}
-                              onClick={() => selectRecord(row)}
+                    <div className="flex shrink-0 flex-col gap-3 p-3">
+                      <FieldGroup className="gap-3">
+                        <Field>
+                          <FieldLabel htmlFor="catalog-table">
+                            Каталог
+                          </FieldLabel>
+                          <Select
+                            value={activeTable?.name ?? ""}
+                            disabled={!activeTables.length}
+                            onValueChange={(value) =>
+                              runNavigation(() => {
+                                setTableName(value)
+                                setSelected(null)
+                                setEntityDirty(false)
+                                setOffset(0)
+                                setQuery("")
+                                setFilters({})
+                                setRows([])
+                              })
+                            }
+                          >
+                            <SelectTrigger
+                              id="catalog-table"
+                              className="w-full"
                             >
-                              {assetsReady &&
-                                [
-                                  "items",
-                                  "ranks",
-                                  "abilities",
-                                  "monsters",
-                                ].includes(activeTable.name) && (
-                                  <EntityImage
-                                    table={activeTable.name}
-                                    data={row.effective}
-                                  />
-                                )}
-                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <span className="truncate text-sm">
-                                  {row.name || row.id}
-                                </span>
-                                <span className="truncate text-xs text-muted-foreground">
-                                  № {row.id}
-                                  {entityText(row.effective.req_level) &&
-                                    ` · ур. ${entityText(row.effective.req_level)}`}
-                                  {entityText(row.effective.tier) &&
-                                    ` · ${entityText(row.effective.tier)}`}
-                                </span>
-                              </span>
-                              {row.draft && (
-                                <Badge variant="secondary">черновик</Badge>
-                              )}
-                              <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <CatalogEmpty
-                        title="Ничего не найдено"
-                        message={
-                          query || Object.keys(filters).length
-                            ? "Измените поиск или фильтры."
-                            : "В этом каталоге нет записей."
-                        }
+                              <SelectValue placeholder="Нет таблиц" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectGroup>
+                                {activeTables.map((table) => (
+                                  <SelectItem
+                                    key={table.name}
+                                    value={table.name}
+                                  >
+                                    {table.name === "ranks"
+                                      ? section
+                                      : (TABLE_LABELS[table.name] ??
+                                        table.label)}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                        </Field>
+                        <Field>
+                          <FieldLabel htmlFor="catalog-query">Поиск</FieldLabel>
+                          <Input
+                            id="catalog-query"
+                            type="search"
+                            value={query}
+                            placeholder="Название или номер…"
+                            onChange={(event) => {
+                              setQuery(event.target.value)
+                              setOffset(0)
+                            }}
+                          />
+                        </Field>
+                        {activeTable?.name === "ranks" &&
+                          section === "Репутации" && (
+                            <Field>
+                              <FieldLabel htmlFor="rank-class">
+                                Вид ранга
+                              </FieldLabel>
+                              <Select
+                                value={rankClass}
+                                onValueChange={(value) => {
+                                  setRankClass(value)
+                                  setOffset(0)
+                                  setFilters({})
+                                }}
+                              >
+                                <SelectTrigger
+                                  id="rank-class"
+                                  className="w-full"
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectGroup>
+                                    <SelectItem value="Rank::Reputation">
+                                      Репутации
+                                    </SelectItem>
+                                    <SelectItem value="Rank::PvP">
+                                      PvP-ранг · просмотр
+                                    </SelectItem>
+                                    {![
+                                      "Rank::Reputation",
+                                      "Rank::PvP",
+                                    ].includes(rankClass) && (
+                                      <SelectItem value={rankClass}>
+                                        {rankClass}
+                                      </SelectItem>
+                                    )}
+                                  </SelectGroup>
+                                </SelectContent>
+                              </Select>
+                            </Field>
+                          )}
+                      </FieldGroup>
+                      <CatalogFilters
+                        facets={facets}
+                        values={filters}
+                        onChange={(value) => {
+                          setFilters(value)
+                          setOffset(0)
+                        }}
                       />
-                    )}
-                  </div>
-                  <footer className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2">
-                    <span className="text-xs text-muted-foreground">
-                      {rows.length && total ? offset + 1 : 0}–
-                      {Math.min(offset + rows.length, total)} / {total}
-                    </span>
-                    <div className="flex gap-1">
+                      {facetsError && (
+                        <p className="text-xs text-muted-foreground">
+                          Фильтры недоступны: {facetsError}
+                        </p>
+                      )}
+                      {assetsError && (
+                        <p className="text-xs text-muted-foreground">
+                          Графика недоступна: {assetsError}
+                        </p>
+                      )}
+                    </div>
+                    {section === "Квесты" &&
+                      editable &&
+                      projects.length > 0 && (
+                        <div className="max-h-44 overflow-y-auto border-t p-3">
+                          <h2 className="mb-1 text-xs font-medium text-muted-foreground">
+                            Мои квесты · {projects.length}
+                          </h2>
+                          {projects
+                            .filter((o) =>
+                              o.project.title
+                                .toLowerCase()
+                                .includes(query.trim().toLowerCase())
+                            )
+                            .map((o) => (
+                              <button
+                                key={o.id}
+                                onClick={() =>
+                                  runNavigation(() => {
+                                    setEntityDirty(false)
+                                    setSelected(null)
+                                    setStudio(o)
+                                  })
+                                }
+                                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-muted"
+                              >
+                                <span className="truncate">
+                                  {o.project.title}
+                                </span>
+                                <Badge variant="outline" className="ml-auto">
+                                  Черновик
+                                </Badge>
+                              </button>
+                            ))}
+                        </div>
+                      )}
+                    <div className="flex shrink-0 items-center justify-between gap-2 border-y px-3 py-2">
+                      <span className="text-xs text-muted-foreground">
+                        {total.toLocaleString("ru-RU")} записей
+                      </span>
                       <Button
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label="Предыдущая страница"
-                        disabled={!offset || listBusy}
-                        onClick={() =>
-                          setOffset(Math.max(0, offset - PAGE_SIZE))
-                        }
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Обновить список"
+                        disabled={listBusy}
+                        onClick={() => setRefresh((value) => value + 1)}
                       >
-                        <ChevronLeft />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="icon-sm"
-                        aria-label="Следующая страница"
-                        disabled={offset + PAGE_SIZE >= total || listBusy}
-                        onClick={() => setOffset(offset + PAGE_SIZE)}
-                      >
-                        <ChevronRight />
+                        <RefreshCw />
                       </Button>
                     </div>
-                  </footer>
-                </section>
-                <section
-                  ref={detailContainer}
-                  aria-label="Карточка записи"
-                  className={cn(
-                    "min-h-0 min-w-0 overflow-y-auto p-3 sm:p-4",
-                    !selected && "hidden md:block"
-                  )}
-                >
-                  {selected ? (
-                    <EntityDetail
-                      key={recordKey(selected.table, selected.id)}
-                      ref={detail}
-                      table={selected.table}
-                      id={selected.id}
-                      editable={editable}
-                      remoteRevision={
-                        revisions[recordKey(selected.table, selected.id)]
-                      }
-                      onNavigate={navigate}
-                      onBack={() =>
-                        runNavigation(() => {
-                          setSelected(null)
-                          setEntityDirty(false)
-                        })
-                      }
-                      onDirtyChange={setEntityDirty}
-                      onRecordChange={recordChanged}
-                    />
-                  ) : (
-                    <CatalogEmpty
-                      title="Выберите запись"
-                      message="Свойства и связи откроются здесь. На широком экране список остаётся слева."
-                    />
-                  )}
-                </section>
-              </div>
+                    <div
+                      ref={listContainer}
+                      className="min-h-0 flex-1 overflow-y-auto"
+                      aria-busy={listBusy}
+                    >
+                      {tablesError ? (
+                        <CatalogEmpty
+                          title="Каталог недоступен"
+                          message={tablesError}
+                          retry={() => void refreshTables()}
+                        />
+                      ) : tablesBusy || listBusy ? (
+                        <div
+                          role="status"
+                          aria-label="Загружаем список"
+                          className="flex flex-col gap-3 p-3"
+                        >
+                          {Array.from({ length: 8 }, (_, index) => (
+                            <div
+                              key={index}
+                              className="flex items-center gap-3"
+                            >
+                              <Skeleton className="size-10 shrink-0" />
+                              <div className="flex flex-1 flex-col gap-2">
+                                <Skeleton className="h-3 w-4/5" />
+                                <Skeleton className="h-3 w-2/5" />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : listError ? (
+                        <CatalogEmpty
+                          title="Не удалось загрузить записи"
+                          message={listError}
+                          retry={() => setRefresh((value) => value + 1)}
+                        />
+                      ) : !activeTable ? (
+                        <CatalogEmpty
+                          title="Нет данных раздела"
+                          message="Подходящие таблицы не найдены в исходной базе."
+                        />
+                      ) : rows.length ? (
+                        <ul className="divide-y" aria-label="Записи каталога">
+                          {rows.map((row) => (
+                            <li key={row.id}>
+                              <button
+                                type="button"
+                                data-record-id={row.id}
+                                aria-current={
+                                  selected?.table === activeTable.name &&
+                                  selected.id === row.id
+                                    ? "true"
+                                    : undefined
+                                }
+                                className={cn(
+                                  "flex min-h-12 w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent focus-visible:outline-ring",
+                                  selected?.table === activeTable.name &&
+                                    selected.id === row.id &&
+                                    "bg-accent"
+                                )}
+                                onClick={() => selectRecord(row)}
+                              >
+                                {assetsReady &&
+                                  [
+                                    "items",
+                                    "ranks",
+                                    "abilities",
+                                    "monsters",
+                                  ].includes(activeTable.name) && (
+                                    <EntityImage
+                                      table={activeTable.name}
+                                      data={row.effective}
+                                    />
+                                  )}
+                                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                  <span className="truncate text-sm">
+                                    {row.name || row.id}
+                                  </span>
+                                  <span className="truncate text-xs text-muted-foreground">
+                                    № {row.id}
+                                    {entityText(row.effective.req_level) &&
+                                      ` · ур. ${entityText(row.effective.req_level)}`}
+                                    {entityText(row.effective.tier) &&
+                                      ` · ${entityText(row.effective.tier)}`}
+                                  </span>
+                                </span>
+                                {row.draft && (
+                                  <Badge variant="secondary">черновик</Badge>
+                                )}
+                                <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <CatalogEmpty
+                          title="Ничего не найдено"
+                          message={
+                            query || Object.keys(filters).length
+                              ? "Измените поиск или фильтры."
+                              : "В этом каталоге нет записей."
+                          }
+                        />
+                      )}
+                    </div>
+                    <footer className="flex shrink-0 items-center justify-between gap-2 border-t px-3 py-2">
+                      <span className="text-xs text-muted-foreground">
+                        {rows.length && total ? offset + 1 : 0}–
+                        {Math.min(offset + rows.length, total)} / {total}
+                      </span>
+                      <div className="flex gap-1">
+                        <Button
+                          variant="outline"
+                          size="icon-sm"
+                          aria-label="Предыдущая страница"
+                          disabled={!offset || listBusy}
+                          onClick={() =>
+                            setOffset(Math.max(0, offset - PAGE_SIZE))
+                          }
+                        >
+                          <ChevronLeft />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="icon-sm"
+                          aria-label="Следующая страница"
+                          disabled={offset + PAGE_SIZE >= total || listBusy}
+                          onClick={() => setOffset(offset + PAGE_SIZE)}
+                        >
+                          <ChevronRight />
+                        </Button>
+                      </div>
+                    </footer>
+                  </section>
+                  <section
+                    ref={detailContainer}
+                    aria-label="Карточка записи"
+                    className={cn(
+                      "min-h-0 min-w-0 overflow-y-auto p-3 sm:p-4",
+                      !selected && "hidden md:block"
+                    )}
+                  >
+                    {selected ? (
+                      <EntityDetail
+                        key={recordKey(selected.table, selected.id)}
+                        ref={detail}
+                        table={selected.table}
+                        id={selected.id}
+                        editable={editable}
+                        remoteRevision={
+                          revisions[recordKey(selected.table, selected.id)]
+                        }
+                        onNavigate={navigate}
+                        onBack={() =>
+                          runNavigation(() => {
+                            setSelected(null)
+                            setEntityDirty(false)
+                          })
+                        }
+                        onDirtyChange={setEntityDirty}
+                        onRecordChange={recordChanged}
+                      />
+                    ) : section === "Квесты" && editable ? (
+                      <div className="flex min-h-full flex-col items-center justify-center gap-4 text-center">
+                        <div className="grid size-14 place-items-center rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-300">
+                          <Plus className="size-7" />
+                        </div>
+                        <h2 className="text-xl font-semibold">
+                          Создайте задание для игрока
+                        </h2>
+                        <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                          Выберите NPC, напишите диалог и укажите цели. Разговор
+                          можно проверить до экспорта в игру.
+                        </p>
+                        <Button
+                          size="lg"
+                          onClick={() => runNavigation(() => setStudio("new"))}
+                        >
+                          Создать квест
+                          <ChevronRight />
+                        </Button>
+                      </div>
+                    ) : (
+                      <CatalogEmpty
+                        title="Выберите запись"
+                        message="Свойства и связи откроются здесь. На широком экране список остаётся слева."
+                      />
+                    )}
+                  </section>
+                </div>
+              )}
             </>
           )}
         </main>
@@ -863,7 +997,16 @@ export function WorldWorkspace({ children }: { children: ReactNode }) {
               >
                 Оставить локально
               </AlertDialogAction>
-              <AlertDialogAction variant="destructive" disabled={navigationBusy} onClick={(event) => { event.preventDefault(); finishNavigation(false) }}>Сбросить и перейти</AlertDialogAction>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={navigationBusy}
+                onClick={(event) => {
+                  event.preventDefault()
+                  finishNavigation(false)
+                }}
+              >
+                Сбросить и перейти
+              </AlertDialogAction>
               <AlertDialogAction
                 disabled={navigationBusy}
                 onClick={(event) => {
