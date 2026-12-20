@@ -29,19 +29,25 @@ fn root(db: &Connection, npc: i64) -> Result<i64, String> {
     .ok_or("У NPC нет доступного диалога".into())
 }
 
-fn dialog(db: &Connection, id: i64, npc: i64, name: &str, message: &str) -> Result<(), String> {
+pub(crate) fn dialog(
+    db: &Connection,
+    id: i64,
+    npc: i64,
+    name: &str,
+    message: &str,
+) -> Result<(), String> {
     let a = json!({"schema":"Dialog","dialog_id":id.to_string(),"npc_name":npc.to_string(),"name":name,"message":message});
     db.execute("INSERT INTO dialogs(dialog_id,class,name,dialog_group,npc_name,schema,attributes,test) VALUES(?1,NULL,?2,NULL,?3,'Dialog',?4,'')",
         params![id,name,npc.to_string(),a.to_string()]).map_err(|e| e.to_string())?;
     Ok(())
 }
-enum Action<'a> {
+pub(crate) enum Action<'a> {
     Next(i64),
     Accept(&'a str),
     TurnIn(&'a str),
     Exit,
 }
-fn answer(
+pub(crate) fn answer(
     db: &Connection,
     id: i64,
     dialog: i64,
@@ -78,16 +84,9 @@ pub fn write(db: &Connection, id: &str, project: &Value, base: i64) -> Result<()
     let giver = positive_id(project, "giver")?;
     let finisher = positive_id(project, "finisher")?;
     let offer = text(project, "offer")?;
-    let start = text(project, "startText")?;
     let turn = text(project, "turnIn")?;
     let finish = text(project, "finishText")?;
     let claim = text(project, "claim")?;
-    let objectives = project["objectives"]
-        .as_array()
-        .ok_or("objectives: ожидался массив")?;
-    let choices = project["answers"]
-        .as_array()
-        .ok_or("answers: ожидался массив")?;
     let reward = &project["reward"];
     let money = reward["money"]
         .as_i64()
@@ -136,34 +135,14 @@ pub fn write(db: &Connection, id: &str, project: &Value, base: i64) -> Result<()
         req_list.push(json!(["quest_complete", q]));
     }
     let reqs = Value::Array(req_list);
-    let mut tasks = Vec::new();
-    for o in objectives {
-        let kind = text(o, "kind")?;
-        let label = text(o, "label")?;
-        let count = o["count"]
-            .as_i64()
-            .filter(|n| *n > 0)
-            .ok_or("objective.count должен быть положительным")?;
-        let target = o["target"].as_str().unwrap_or("");
-        let mut t =
-            json!({"class":kind,"name":label,"limit":count,"count":0,"done":0,"generated":0});
-        if kind != "Map" {
-            let target_id = target
-                .parse::<i64>()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or("objective.target должен быть положительным ID")?;
-            match kind {
-                "FindLocation" => {
-                    t["object_id"] = json!(target_id);
-                    t["compass_room"] = json!(target_id);
-                }
-                "KillMob" => t["object_id"] = json!([target_id]),
-                "WearItem" | "BuyItem" | "SellItem" | "ItemAdd" => t["item_id"] = json!(target_id),
-                _ => return Err(format!("неподдерживаемая цель {kind}")),
-            }
-        }
-        tasks.push(t);
+    let tasks = crate::quest_goals::compile(db, project)?;
+    if let Some(goal) = project["objectives"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|o| o["kind"] == "AbilityQuest")
+    {
+        crate::quest_abilities::bind(db, id, text(goal, "target")?)?;
     }
     let mut items = Vec::new();
     for item in reward["items"].as_array().ok_or("Нет списка наград")? {
@@ -191,30 +170,8 @@ pub fn write(db: &Connection, id: &str, project: &Value, base: i64) -> Result<()
     )
     .map_err(|e| e.to_string())?;
     answer(db, alloc_a(), root_id, offer, Action::Next(start_id), &reqs)?;
-    dialog(db, start_id, giver, "quest_start", start)?;
-    // Each clarification can lead to any terminal choice, never back into itself.
-    let mut pages = vec![start_id];
-    for (i, a) in choices
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| a["action"] == "more")
-    {
-        let mid = base + 2 + i as i64;
-        dialog(db, mid, giver, "quest_more", text(a, "reply")?)?;
-        pages.push(mid);
-    }
-    for page in pages {
-        for (i, a) in choices.iter().enumerate() {
-            let (action, requirements) = match text(a, "action")? {
-                "accept" => (Action::Accept(id), &reqs),
-                "exit" => (Action::Exit, &Value::Null),
-                "more" if page == start_id => (Action::Next(base + 2 + i as i64), &Value::Null),
-                "more" => continue,
-                _ => return Err("Неизвестное действие ответа".into()),
-            };
-            answer(db, alloc_a(), page, text(a, "text")?, action, requirements)?;
-        }
-    }
+    crate::quest_branches::write(db, id, project, base, &reqs)?;
+    crate::quest_goals::install_dialogs(db, id, project, base)?;
     answer(
         db,
         alloc_a(),

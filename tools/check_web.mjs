@@ -107,6 +107,13 @@ try {
     objectives:[{kind:"Map",target:"",label:"Открыть карту",count:1}],
     reward:{money:123,exp:5,honour:0,items:[{id:"727",count:1}]}
   }
+  project.answers[1].children = [
+    {action:"more",text:"А дальше?",reply:"Вернись ко мне.",children:[
+      {action:"accept",text:"Ясно, беру",reply:""},
+      {action:"exit",text:"Уйти",reply:""}
+    ]}
+  ]
+  project.objectives.push({kind:"Dialog",target:"504",label:"Поговорить с Рашифом",line:"Я разобрался с картой",count:1})
   const input={id:"studio_map",project,revision:""}
   await command(viewer,"quest_save",input,403)
   const stored=await command(a,"quest_save",input)
@@ -116,8 +123,17 @@ try {
   const second=await command(a,"quest_save",{id:"studio_second",project:{...project,previous:stored.id},revision:""})
   await command(a,"quest_save",{...stored,project:{...project,previous:second.id}},422)
   await command(a,"quest_delete",stored,422)
+  const cast = {...project,title:"Практика",offer:"Начать практику",objectives:[{kind:"AbilityQuest",label:"Удар",target:"1",count:1}]}
+  const skill = await command(a,"quest_save",{id:"studio_cast",revision:"",project:cast})
+  await command(a,"quest_save",{id:"studio_duplicate",revision:"",project:cast},422)
+  const hunt = {...project,title:"Охота",offer:"Отправиться на охоту",objectives:[
+    {kind:"CollectHiddenQuest",label:"Поймать бандита",target:"522",monster:"135",probability:100,count:1}
+  ]}
+  const hidden = await command(a,"quest_save",{id:"studio_hidden",revision:"",project:hunt})
   const release=await command(a,"quest_export",{revision:(await plan()).revision})
-  assert(release.count===4,"Не все квесты попали в копию мира")
+  assert(release.count===6,"Не все квесты попали в копию мира")
+  await command(a,"quest_delete",hidden)
+  await command(a,"quest_delete",skill)
   await command(a,"quest_delete",second)
   await command(a,"quest_delete",stored)
   const facets = await command(a, "catalog_facets", { table: "items", fields: ["quality", "equipment_type"] })

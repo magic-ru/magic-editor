@@ -42,6 +42,7 @@ fn choices(db: &Connection, sql: &str) -> Result<Vec<Value>, String> {
 pub fn catalog(source: &Path) -> Result<Value, String> {
     let w = world(source)?;
     let npcs = choices(&w, NPCS)?;
+    let abilities = crate::quest_abilities::options(&w)?;
     let rooms = choices(
         &w,
         "SELECT CAST(room_id AS TEXT),name,zone_id,NULL FROM rooms ORDER BY name",
@@ -54,11 +55,17 @@ pub fn catalog(source: &Path) -> Result<Value, String> {
         &w,
         "SELECT CAST(item_id AS TEXT),name,NULL,json_extract(CAST(attributes AS TEXT),'$.icon'),class FROM items WHERE class NOT IN ('Item::Money','Item::QuestItem') ORDER BY name",
     )?;
+    let quest_items = choices(
+        &w,
+        "SELECT CAST(item_id AS TEXT),name,NULL,json_extract(CAST(attributes AS TEXT),'$.icon'),class FROM items WHERE class='Item::QuestItem' ORDER BY name",
+    )?;
     let quests = choices(
         &w,
         "SELECT quest_id,name,NULL,NULL FROM quests ORDER BY name",
     )?;
-    Ok(json!({"npcs":npcs,"rooms":rooms,"monsters":monsters,"items":items,"quests":quests}))
+    Ok(
+        json!({"npcs":npcs,"rooms":rooms,"monsters":monsters,"items":items,"quests":quests,"questItems":quest_items,"abilities":abilities}),
+    )
 }
 
 pub fn list(db: &Connection) -> Result<Value, String> {
@@ -109,31 +116,6 @@ fn exists(db: &Connection, table: &str, key: &str, id: &str) -> Result<bool, Str
         |r| r.get(0),
     )
     .map_err(|e| e.to_string())
-}
-
-fn target(db: &Connection, kind: &str, id: &str) -> Result<(), String> {
-    let (table, key) = match kind {
-        "FindLocation" => ("rooms", "room_id"),
-        "KillMob" => ("monsters", "monster_id"),
-        "WearItem" | "BuyItem" | "SellItem" | "ItemAdd" | "reward" => ("items", "item_id"),
-        _ => return Err("Неизвестный тип цели".into()),
-    };
-    if !id.parse::<i32>().is_ok_and(|n| n > 0) || !exists(db, table, key, id)? {
-        return Err(format!("В каталоге нет цели {id}"));
-    }
-    if table == "items" {
-        let class: String = db
-            .query_row("SELECT class FROM items WHERE item_id=?1", [id], |r| {
-                r.get(0)
-            })
-            .map_err(|e| e.to_string())?;
-        if matches!(class.as_str(), "Item::QuestItem" | "Item::Money")
-            || (kind == "WearItem" && class != "Item::Equipment")
-        {
-            return Err("Предмет не подходит для выбранного действия".into());
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn validate(
@@ -187,50 +169,24 @@ pub(crate) fn validate(
             .ok_or("Нужен доступный NPC с диалогом")?;
         roots.push(json!([npc["id"], npc["icon"]]));
     }
-    let answers = rows(p, "answers", 1, 8)?;
-    let mut has_accept = false;
-    let mut labels = HashSet::new();
-    for answer in answers {
-        let label = text(answer, "text", 300)?;
-        if !labels.insert(label.trim().to_lowercase()) {
-            return Err("Варианты ответа должны отличаться".into());
-        }
-        match answer["action"].as_str() {
-            Some("accept") => has_accept = true,
-            Some("exit") => {}
-            Some("more") => {
-                text(answer, "reply", 4096)?;
-            }
-            _ => return Err("Неизвестное действие ответа".into()),
+    for o in rows(p, "objectives", 1, 12)? {
+        if o["kind"] == "Dialog" {
+            let npc = npcs
+                .iter()
+                .find(|npc| npc["id"] == o["target"])
+                .ok_or("Выберите NPC с собственным диалогом для цели разговора")?;
+            roots.push(json!([npc["id"], npc["icon"]]));
         }
     }
-    if !has_accept {
-        return Err("Добавьте ответ для принятия задания".into());
-    }
-    for objective in rows(p, "objectives", 1, 12)? {
-        let kind = text(objective, "kind", 32)?;
-        text(objective, "label", 300)?;
-        number(
-            objective,
-            "count",
-            1,
-            if matches!(kind, "Map" | "FindLocation" | "WearItem") {
-                1
-            } else {
-                1_000_000
-            },
-        )?;
-        if kind != "Map" {
-            target(w, kind, text(objective, "target", 12)?)?;
-        }
-    }
+    crate::quest_branches::validate(p)?;
+    crate::quest_goals::compile(w, p)?;
     let reward = &p["reward"];
     for field in ["money", "exp", "honour"] {
         number(reward, field, 0, i32::MAX.into())?;
     }
     for item in rows(reward, "items", 0, 8)? {
         let item_id = text(item, "id", 12)?;
-        target(w, "reward", item_id)?;
+        crate::quest_goals::regular_item(w, item_id, false)?;
         number(item, "count", 1, 10000)?;
     }
     Ok(json!(roots).to_string())
@@ -266,6 +222,19 @@ pub fn save(
         return Err("Черновик изменён в другом окне. Обновите список.".into());
     }
     let roots = validate(&world(source)?, id, project, &dependencies(&tx)?)?;
+    for o in project["objectives"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["kind"] == "AbilityQuest")
+    {
+        let used:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM quest_projects p,json_each(p.project,'$.objectives') goal
+         WHERE p.id<>?1 AND json_extract(goal.value,'$.kind')='AbilityQuest' AND json_extract(goal.value,'$.target')=?2)",
+         params![id,o["target"].as_str()],|r|r.get(0)).map_err(|e|e.to_string())?;
+        if used {
+            return Err("Это умение уже используется в другом черновике".into());
+        }
+    }
     let content = project.to_string();
     if content.len() > 128_000 {
         return Err("Слишком большой черновик".into());
