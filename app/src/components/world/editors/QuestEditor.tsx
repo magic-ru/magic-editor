@@ -31,6 +31,8 @@ import {
 } from "./quest-model"
 import { useQuestRecord, useQuestReferenceValidation } from "./quest-records"
 import { QuestTiming } from "./quest-timing"
+import { Picker } from "../studio/Picker"
+import { loadChoices, type Choices, type Option } from "../studio/model"
 
 type Editor = {
   attributes: EntityAttributes
@@ -44,6 +46,7 @@ type Editor = {
   navigate: (link: CatalogLink) => void
   drafts: ReadonlyMap<string, FieldDraft>
   remember: (path: QuestPath, draft: FieldDraft) => void
+  choices?: Choices
 }
 
 type FieldDraft = { kind: "number"; draft: QuestNumberDraft } | { kind: "item"; draft: QuestItemRewardDraft }
@@ -194,22 +197,24 @@ function RankLink({ id, navigate }: { id: string; navigate: (link: CatalogLink) 
   )
 }
 
-function ReferenceField({ editor, path, label, table, zero = false, description, remove }: {
-  editor: Editor; path: QuestPath; label: string; table: string; zero?: boolean; description?: string; remove?: () => void
+function ReferenceField({ editor, path, label, table, zero = false, description, remove, options }: {
+  editor: Editor; path: QuestPath; label: string; table: string; zero?: boolean; description?: string; remove?: () => void; options?: Option[]
 }) {
   const value = editor.value(path)
   if (!primitive(value)) return <PreservedShape label={label} value={value} />
   const id = fieldId(editor, path)
+  const pickId = (next: string) => editor.change(path, typeof value === "number" && next !== "" && Number.isFinite(Number(next)) ? Number(next) : next)
   const error = errorAt(editor, path)
   return (
     <Field data-disabled={editor.disabled} data-invalid={!!error}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="flex items-center gap-2">
-        <NumericInput editor={editor} path={path} id={id} inputMode="numeric" value={value} disabled={editor.disabled} invalid={!!error} placeholder="ID"
-          onChange={next => editor.change(path, next)} />
+        {options && !editor.disabled ? <div className="min-w-0 flex-1"><Picker label={label} options={options} value={questText(value)} placeholder={`Найти: ${label.toLocaleLowerCase()}`}
+          onPick={pickId} /></div> : <><FieldLabel htmlFor={id}>{label}</FieldLabel><NumericInput editor={editor} path={path} id={id} inputMode="numeric" value={value} disabled={editor.disabled} invalid={!!error} placeholder="Номер"
+          onChange={next => editor.change(path, next)} /> </>}
         {remove && <Button type="button" variant="outline" size="icon" disabled={editor.disabled} aria-label={`Убрать ${label.toLocaleLowerCase()}`}
           onClick={remove}><Trash2 /></Button>}
       </div>
+      {options && !editor.disabled && <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">По номеру</summary><NumericInput editor={editor} path={path} id={`${id}-number`} inputMode="numeric" value={value} disabled={editor.disabled} invalid={!!error} placeholder="ID" onChange={next => editor.change(path, next)} /></details>}
       <RecordLink table={table} value={value} navigate={editor.navigate} item={table === "items"} zero={zero} />
       {description && <FieldDescription>{description}</FieldDescription>}
       <FieldError>{error}</FieldError>
@@ -217,15 +222,15 @@ function ReferenceField({ editor, path, label, table, zero = false, description,
   )
 }
 
-function ReferenceList({ editor, path, label, table, many = false, zero = false, description }: {
-  editor: Editor; path: QuestPath; label: string; table: string; many?: boolean; zero?: boolean; description?: string
+function ReferenceList({ editor, path, label, table, many = false, zero = false, description, options }: {
+  editor: Editor; path: QuestPath; label: string; table: string; many?: boolean; zero?: boolean; description?: string; options?: Option[]
 }) {
   const value = editor.value(path)
   if ((many && value !== undefined && value !== null && !Array.isArray(value)) || (!many && Array.isArray(value))) {
     return <PreservedShape label={`${label} · сервер ожидает ${many ? "массив ID" : "одиночный ID"}`} value={value} />
   }
   if (!many) {
-    return <ReferenceField editor={editor} path={path} label={label} table={table} zero={zero} description={description} />
+    return <ReferenceField editor={editor} path={path} label={label} table={table} zero={zero} description={description} options={options} />
   }
   const list = Array.isArray(value) ? value : []
   return (
@@ -235,7 +240,7 @@ function ReferenceList({ editor, path, label, table, many = false, zero = false,
       <FieldGroup>
         {list.map((entry, index) => primitive(entry) ? (
           <ReferenceField key={index} editor={editor} path={[...path, index]} label={`${label} · ${index + 1}`} table={table} zero={zero}
-            remove={() => editor.list(path, list.filter((_, child) => child !== index), indices(list).filter(child => child !== index))} />
+          options={options} remove={() => editor.list(path, list.filter((_, child) => child !== index), indices(list).filter(child => child !== index))} />
         ) : <TechnicalData key={index} value={entry} label={`Нестандартная цель ${index + 1} · только просмотр`} />)}
       </FieldGroup>
       {!list.length && <FieldDescription>Список пуст; одиночные ссылки и массивы не преобразуются автоматически.</FieldDescription>}
@@ -281,7 +286,7 @@ function TaskParents({ editor, index, tasks }: { editor: Editor; index: number; 
   return (
     <FieldSet className="min-w-0">
       <FieldLegend variant="label">Зависимости (parents)</FieldLegend>
-      <FieldDescription>Ссылки на другие шаги: в JSON индексы начинаются с нуля, здесь показаны номера с единицы. При перестановке ссылки сохраняются.</FieldDescription>
+      <FieldDescription>Укажите шаги, которые должны быть выполнены перед этим.</FieldDescription>
       <FieldGroup>
         {parents.map((parent, child) => {
           const selected = primitive(parent) && parent !== null && parent !== "" ? String(parent) : "unset"
@@ -363,8 +368,6 @@ function TaskFields({ editor, index, tasks }: { editor: Editor; index: number; t
     <div className="flex min-w-0 flex-col gap-5 rounded-lg border p-3 @md/quest:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-medium">Шаг {index + 1} · {spec.label}</h3>
-        <Badge variant="outline">{spec.className}</Badge>
-        {task.type !== undefined && <Badge variant="outline">type: {questText(task.type)}</Badge>}
       </div>
       <FieldGroup>
         <TextField editor={editor} path={[...path, "name"]} label="Подпись шага" />
@@ -373,12 +376,12 @@ function TaskFields({ editor, index, tasks }: { editor: Editor; index: number; t
           {spec.limit && <NumberField editor={editor} path={[...path, "limit"]} label="Требуемое количество (limit)" />}
           {spec.probability && <NumberField editor={editor} path={[...path, "prob"]} label="Вероятность выпадения, % (prob)" description="Проверяется обработчиком генерации добычи: от 0 до 100." />}
           {spec.levelDiff && <NumberField editor={editor} path={[...path, "level_diff"]} label="Разница уровней (level_diff)" description="Параметр сохранён в исходном виде; диапазон уровней не рассчитывается." />}
-          {spec.item && <ReferenceField editor={editor} path={[...path, "item_id"]} table="items" label="Предмет (item_id)" zero={spec.itemZero}
+          {spec.item && <ReferenceField editor={editor} path={[...path, "item_id"]} table="items" label="Предмет" options={task.class === "CollectQuest" || task.class === "CollectHiddenQuest" ? editor.choices?.questItems : editor.choices?.items} zero={spec.itemZero}
             description={spec.itemZero ? "При отсутствующем item_id или 0 сервер принимает любой предмет." : undefined} />}
           {spec.itemGroup && <TextField editor={editor} path={[...path, "group"]} label="Группа предметов (group)" description="Текстовый идентификатор из записи, не ID предмета." />}
         </FieldGroup>
         {spec.target && <ReferenceList editor={editor} path={[...path, "object_id"]} label={`${spec.target.label} (object_id)`}
-          table={spec.target.table} many={spec.target.many} zero={spec.target.zero}
+          table={spec.target.table} many={spec.target.many} zero={spec.target.zero} options={spec.target.table === "monsters" ? editor.choices?.monsters : undefined}
           description={spec.className === "KillMob" ? "0 означает любого монстра. Отсутствующее поле не ограничивает цель; пустой массив не выполняет условие." : undefined} />}
         {(spec.effect || spec.targetEffect) && <FieldSet className="min-w-0">
           <FieldLegend variant="label">Эффекты в условиях</FieldLegend>
@@ -391,8 +394,8 @@ function TaskFields({ editor, index, tasks }: { editor: Editor; index: number; t
           <FieldLegend variant="label">Указатели компаса</FieldLegend>
           <FieldDescription>Ссылки для указателей хранятся отдельно от целей шага и не подменяют их.</FieldDescription>
           <FieldGroup className="grid grid-cols-1 @md/quest:grid-cols-2">
-            <ReferenceField editor={editor} path={[...path, "compass_room"]} label="Комната (compass_room)" table="rooms" />
-            <ReferenceField editor={editor} path={[...path, "compass_npc"]} label="NPC (compass_npc)" table="room_objects" />
+            <ReferenceField editor={editor} path={[...path, "compass_room"]} label="Локация" table="rooms" options={editor.choices?.rooms} />
+            <ReferenceField editor={editor} path={[...path, "compass_npc"]} label="Персонаж" table="room_objects" options={editor.choices?.npcs} />
           </FieldGroup>
         </FieldSet>}
         <TaskParents editor={editor} index={index} tasks={tasks} />
@@ -498,9 +501,10 @@ function RewardItemRow({ editor, path, value, remove }: { editor: Editor; path: 
     <div className="flex min-w-0 flex-col gap-3 rounded-lg border p-3">
       <FieldGroup className="grid grid-cols-1 @md/quest:grid-cols-[minmax(0,1fr)_7rem_auto]">
         <Field data-disabled={editor.disabled} data-invalid={!!error}>
-          <FieldLabel htmlFor={`${id}-item`}>Предмет · ID</FieldLabel>
-          <Input id={`${id}-item`} inputMode="numeric" value={item.id} disabled={editor.disabled} aria-invalid={!!error} placeholder="ID предмета"
-            onChange={event => change(event.target.value, item.count)} />
+          {editor.choices?.items && !editor.disabled ? <Picker label="Предмет" options={editor.choices.items} value={item.id} placeholder="Найти предмет"
+            onPick={next => change(next, item.count)} /> : <><FieldLabel htmlFor={`${id}-item`}>Предмет</FieldLabel>
+            <Input id={`${id}-item`} inputMode="numeric" value={item.id} disabled={editor.disabled} aria-invalid={!!error} placeholder="Выберите предмет"
+              onChange={event => change(event.target.value, item.count)} /></>}
         </Field>
         <Field data-disabled={editor.disabled} data-invalid={!!error}>
           <FieldLabel htmlFor={`${id}-count`}>Количество</FieldLabel>
@@ -512,6 +516,8 @@ function RewardItemRow({ editor, path, value, remove }: { editor: Editor; path: 
             disabled={editor.disabled} onConfirm={remove} />
         </div>
       </FieldGroup>
+      {editor.choices?.items && !editor.disabled && <details className="text-sm"><summary className="cursor-pointer text-muted-foreground">По номеру</summary>
+        <Input aria-label="Номер предмета" inputMode="numeric" value={item.id} onChange={event => change(event.target.value, item.count)} /></details>}
       <RecordLink table="items" value={item.id} navigate={editor.navigate} item />
       <FieldError>{error}</FieldError>
     </div>
@@ -776,6 +782,8 @@ export function QuestEditor(props: EntityEditorProps) {
 
 function QuestEditorForm({ table, record, attributes, effective, disabled, onChange, onNavigate, onValidationChange }: EntityEditorProps) {
   const uid = useId()
+  const [choices, setChoices] = useState<Choices>()
+  useEffect(() => { let active = true; void loadChoices().then(value => { if (active) setChoices(value) }).catch(() => undefined); return () => { active = false } }, [])
   const [touched, setTouched] = useState<Set<string>>(() => new Set())
   const [drafts, setDrafts] = useState<Map<string, FieldDraft>>(() => new Map())
   const [tab, setTab] = useState("basics")
@@ -794,7 +802,7 @@ function QuestEditorForm({ table, record, attributes, effective, disabled, onCha
     onValidationChange(JSON.parse(errorsKey) as string[])
   }, [errorsKey, onValidationChange])
   const editor: Editor = {
-    attributes, disabled, uid, issues, drafts,
+    attributes, disabled, uid, issues, drafts, choices,
     remember: (path, draft) => {
       if (!disabled) setDrafts(previous => new Map(previous).set(questPathKey(path), draft))
     },
