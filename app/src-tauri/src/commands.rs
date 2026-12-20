@@ -207,3 +207,28 @@ pub async fn delete_room(state: State<'_, AppState>, id: i64) -> Result<usize, S
     state.backup_once()?;
     state.with_store(|store| store.delete_room(id))
 }
+
+#[tauri::command]
+pub async fn quest_route(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    let source = state
+        .data_dir
+        .as_ref()
+        .ok_or("Каталог данных не найден")?
+        .join("world.db");
+    state.with_entity_db(|db| magic_core::quest_route::route(&source, db, &id))
+}
+
+#[tauri::command]
+pub async fn quest_plan(state: State<'_, AppState>) -> Result<Value, String> {
+    state.with_entity_db(|db| magic_core::quest_export::plan(db))
+}
+
+#[tauri::command]
+pub async fn quest_export(state: State<'_, AppState>, revision: String) -> Result<Value, String> {
+    let source = state
+        .data_dir
+        .as_ref()
+        .ok_or("Каталог данных не найден")?
+        .join("world.db");
+    state.with_entity_db(|db| magic_core::quest_export::export(&source, db, &revision))
+}

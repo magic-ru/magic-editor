@@ -79,9 +79,9 @@ impl AppState {
         Ok((db, lock))
     }
 
-    pub fn with_entity_db<T>(
+    pub fn with_entity_db<T, E: std::fmt::Display>(
         &self,
-        action: impl FnOnce(&mut Connection) -> Result<T, magic_core::entity_drafts::DraftError>,
+        action: impl FnOnce(&mut Connection) -> Result<T, E>,
     ) -> Result<T, String> {
         let mut guard = self
             .entity_db

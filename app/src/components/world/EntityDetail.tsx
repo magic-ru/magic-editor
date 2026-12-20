@@ -44,6 +44,8 @@ import {
 } from "@/components/ui/field"
 import { Separator } from "@/components/ui/separator"
 import { Textarea } from "@/components/ui/textarea"
+import { QuestRoute } from "./QuestRoute"
+import { QuestExport } from "./QuestExport"
 import { EntityImage } from "@/components/world/EntityImage"
 import { EntitySummary } from "@/components/world/EntitySummary"
 import {
@@ -561,6 +563,9 @@ export function EntityDetail({
         <Badge variant={dirty || record.draft ? "secondary" : "outline"}>
           {dirty ? "не сохранено" : record.draft ? "черновик" : "исходник"}
         </Badge>
+        {canEdit && ["quests", "dialogs", "dialog_answers"].includes(table) && (
+          <QuestExport disabled={dirty || busy || !!remote || !!record.sourceChanged} />
+        )}
         {canEdit && (
           <Button size="sm" onClick={() => void save()} disabled={!canSave}>
             <Save data-icon="inline-start" />
@@ -706,6 +711,9 @@ export function EntityDetail({
       )}
       <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_18rem]">
         <section className="flex min-w-0 flex-col gap-4">
+          {table === "quests" && (
+            <QuestRoute id={id} revision={record.revision} onNavigate={onNavigate} />
+          )}
           {Editor && parsed && comparisonRecord ? (
             <div
               onInputCapture={() => {

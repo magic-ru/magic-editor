@@ -89,3 +89,31 @@ export const catalogDiscard = (
   id: string,
   baseRevision: string
 ) => command<CatalogSaveResult>("catalog_discard", { table, id, baseRevision })
+
+export type QuestRouteData = {
+  paths: {
+    kind: "give" | "turnin" | "condition"
+    npc: string
+    room: string
+    steps: {
+      dialogId: string
+      message: string
+      answerId: string
+      text: string
+      action: string
+      requirements: string[]
+    }[]
+  }[]
+  previous: { id: string; name: string }[]
+  next: { id: string; name: string }[]
+}
+export const questRoute = (id: string) =>
+  command<QuestRouteData>("quest_route", { id })
+
+export type QuestPlan = {
+  records: { table: string; id: string; label?: string | null }[]
+  revision: string
+}
+export const questPlan = () => command<QuestPlan>("quest_plan")
+export const exportQuests = (revision: string) =>
+  command<{ path: string; count: number }>("quest_export", { revision })

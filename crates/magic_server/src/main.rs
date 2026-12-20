@@ -217,7 +217,13 @@ async fn command(
 fn run_command(a: App, h: HeaderMap, cmd: String, body: Option<Json<Value>>) -> Response {
     let writing = matches!(
         cmd.as_str(),
-        "save_room" | "delete_room" | "new_room_id" | "catalog_save" | "catalog_discard"
+        "save_room"
+            | "delete_room"
+            | "new_room_id"
+            | "catalog_save"
+            | "catalog_discard"
+            | "quest_export"
+            | "quest_plan"
     );
     if let Err(r) = guard(&a, &h, writing) {
         return r;
@@ -417,6 +423,33 @@ fn run_command(a: App, h: HeaderMap, cmd: String, body: Option<Json<Value>>) -> 
             drop(db);
             let _ = a.events.send(json!({"type":"entity-saved","table":table,"id":id,"revision":value["revision"],"draft":value["draft"]}).to_string());
             Ok(value)
+        }
+        "quest_route" | "quest_plan" | "quest_export" => {
+            let db = a.db.lock().map_err(|_| {
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "storage",
+                    "Хранилище недоступно",
+                )
+            })?;
+            match cmd.as_str() {
+                "quest_route" => magic_core::quest_route::route(
+                    &a.source,
+                    &db,
+                    args["id"].as_str().ok_or_else(|| {
+                        err(StatusCode::BAD_REQUEST, "invalid", "Не указано задание")
+                    })?,
+                ),
+                "quest_plan" => magic_core::quest_export::plan(&db),
+                _ => magic_core::quest_export::export(
+                    &a.source,
+                    &db,
+                    args["revision"].as_str().ok_or_else(|| {
+                        err(StatusCode::BAD_REQUEST, "invalid", "Не указана версия")
+                    })?,
+                ),
+            }
+            .map_err(|msg| err(StatusCode::UNPROCESSABLE_ENTITY, "quest", &msg))
         }
         "catalog_links" => {
             let table = args["table"]

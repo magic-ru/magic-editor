@@ -73,6 +73,30 @@ try {
   await command(viewer, "catalog_save", { table: "items", id: item.id, attributes: edited.attributes, baseRevision: edited.revision }, 403)
   const restored = await command(a, "catalog_discard", { table: "items", id: item.id, baseRevision: edited.revision })
   assert(!restored.draft && restored.name === item.name, "Отмена черновика не восстановила исходник")
+  const questId = "d_rashif_jugle"
+  const plan = () => command(a, "quest_plan")
+  const stale = await plan()
+  await command(viewer, "quest_plan", {}, 403)
+  await command(viewer, "quest_export", { revision: stale.revision }, 403)
+  const quest = await command(a, "catalog_record", { table: "quests", id: questId })
+  await command(a, "catalog_save", {
+    table: "quests", id: questId, baseRevision: quest.revision,
+    attributes: { ...quest.attributes, expire_minutes: "1440", reward: { ...quest.attributes.reward, money: 2173 } },
+  })
+  const answer = await command(a, "catalog_record", { table: "dialog_answers", id: "1676" })
+  const text = "Хочу научиться жонглировать."
+  await command(a, "catalog_save", {
+    table: "dialog_answers", id: answer.id, baseRevision: answer.revision,
+    attributes: { ...answer.attributes, text },
+  })
+  const path = await command(viewer, "quest_route", { id: questId })
+  assert(path.paths.some(p => p.kind === "give" && p.steps[0].text === text), "Маршрут не учитывает сохранённый ответ")
+  await command(a, "quest_export", { revision: stale.revision }, 422)
+  const current = await plan()
+  assert(current.records.length === 2, "Состав экспорта изменился")
+  const snapshot = await command(a, "quest_export", { revision: current.revision })
+  assert(snapshot.count === 2 && snapshot.path.endsWith("/world.db"), "Сборка мира не создана")
+  assert(await sha(join(workspace, snapshot.path)) !== sourceHash, "Черновики не попали в копию мира")
   const facets = await command(a, "catalog_facets", { table: "items", fields: ["quality", "equipment_type"] })
   assert(facets.length === 2, "Фильтры недоступны")
   const rank = await command(a, "catalog_rows", { table: "ranks", filters: { class: "Rank::Achivement" }, limit: 100 })

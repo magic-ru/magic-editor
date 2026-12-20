@@ -10,7 +10,9 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(state)
-        .register_uri_scheme_protocol("grafic", move |_ctx, request| grafic::serve(grafic_root.as_deref(), &request))
+        .register_uri_scheme_protocol("grafic", move |_ctx, request| {
+            grafic::serve(grafic_root.as_deref(), &request)
+        })
         .invoke_handler(tauri::generate_handler![
             commands::catalog_tables,
             commands::catalog_rows,
@@ -19,6 +21,9 @@ pub fn run() {
             commands::catalog_save,
             commands::catalog_discard,
             commands::catalog_links,
+            commands::quest_route,
+            commands::quest_plan,
+            commands::quest_export,
             commands::world_info,
             commands::list_rooms,
             commands::load_room,
