@@ -6,12 +6,22 @@ import {
   deleteQuestTask, editedQuestReferences, joinQuestItemReward, moveQuestTask, newQuestTask,
   questDisplayValue, questFlagInput, questItemIconPath, questItemRewardDraft, questListTouched, questNumberDraft, questNumericInput, questParentIndex, questPathKey,
   questItemRewardError, questRankCondition, questTaskSpec, questTaskStructureWarning, remapQuestDrafts, remapQuestTouched,
+  questTimingMode, questTimingPreview,
   removeQuestPath, setQuestPath, splitQuestItemReward, validateQuestEdits,
 } from "./quest-model"
 
 const touched = (...paths: (string | number)[][]) => new Set(paths.map(questPathKey))
 
 describe("quest attributes", () => {
+  it("keeps repeat intervals as exact minutes and describes expiry after turn-in", () => {
+    expect(questTimingMode("1200")).toBe("20-hours")
+    expect(questTimingMode(1440)).toBe("daily")
+    expect(questTimingMode("1200.5")).toBe("custom")
+    expect(questTimingMode("0.02")).toBe("custom")
+    expect(questTimingMode(null)).toBe("once")
+    expect(questTimingPreview("1200")).toContain("после сдачи")
+    expect(questTimingPreview("0.02")).toContain("0.02 мин.")
+  })
   it("changes one nested field without normalizing unknown fields, siblings or types", () => {
     const attributes = {
       quest_id: "projival_1_merz", schema: "Quest", dif_level: "undef", expire_minutes: "60",

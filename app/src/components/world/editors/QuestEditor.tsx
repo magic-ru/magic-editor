@@ -30,6 +30,7 @@ import {
   type QuestIssue, type QuestItemRewardDraft, type QuestNumberDraft, type QuestPath,
 } from "./quest-model"
 import { useQuestRecord, useQuestReferenceValidation } from "./quest-records"
+import { QuestTiming } from "./quest-timing"
 
 type Editor = {
   attributes: EntityAttributes
@@ -678,7 +679,8 @@ function QuestBasics({ editor, record }: { editor: Editor; record: EntityEditorP
             <FieldDescription>В исходных квестах используется undef. Неизвестные уровни сложности не назначаются автоматически.</FieldDescription>
           </Field> : <NumberField editor={editor} path={["dif_level"]} label="Сложность (dif_level)" />}
           <NumberField editor={editor} path={["version"]} label="Версия" placeholder="Не задана" description="Меняется вручную, не увеличивается при каждом вводе." />
-          <NumberField editor={editor} path={["expire_minutes"]} label="Срок, минуты (expire_minutes)" placeholder="Не задан" description="Допускаются дробные минуты, как в реальных записях." />
+          <QuestTiming attributes={editor.attributes} value={editor.value(["expire_minutes"])} disabled={editor.disabled}
+            id={`${editor.uid}-expire-minutes`} onChange={value => editor.change(["expire_minutes"], value)} />
         </FieldGroup>
       </FieldSet>
       <FieldSet className="min-w-0">

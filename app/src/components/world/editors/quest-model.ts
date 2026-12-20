@@ -1,6 +1,7 @@
 import type { EntityAttributes } from "@/components/world/entity-editor-types"
 
 export type QuestPath = readonly (string | number)[]
+export type QuestTimingMode = "once" | "daily" | "20-hours" | "custom"
 export type QuestIssue = { path: QuestPath; message: string }
 export type QuestReference = { path: QuestPath; table: string; id: string }
 
@@ -53,6 +54,23 @@ export const questObject = (value: unknown): EntityAttributes | null =>
 
 export const questText = (value: unknown): string =>
   typeof value === "string" || typeof value === "number" ? String(value) : ""
+
+export function questTimingMode(value: unknown): QuestTimingMode {
+  if (value === null || value === undefined || value === "" || value === 0 || value === "0") return "once"
+  if (typeof value !== "string" && typeof value !== "number") return "custom"
+  const minutes = Number(value)
+  if (minutes === 1440) return "daily"
+  if (minutes === 1200) return "20-hours"
+  return "custom"
+}
+
+export function questTimingPreview(value: unknown): string {
+  if (value === null || value === undefined || value === "" || value === 0 || value === "0") return "Разовое задание. После сдачи повторно не выдаётся."
+  const number = Number(value)
+  if (!Number.isFinite(number) || number < 0) return "Укажите интервал в минутах."
+  const hours = number >= 60 ? ` (${(number / 60).toLocaleString("ru-RU")} ч)` : ""
+  return `Повторно станет доступен через ${questText(value)} мин.${hours} после сдачи.`
+}
 
 export const questPathKey = (path: QuestPath): string => JSON.stringify(path)
 
