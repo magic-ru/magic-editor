@@ -232,3 +232,42 @@ pub async fn quest_export(state: State<'_, AppState>, revision: String) -> Resul
         .join("world.db");
     state.with_entity_db(|db| magic_core::quest_export::export(&source, db, &revision))
 }
+
+#[tauri::command]
+pub async fn quest_choices(state: State<'_, AppState>) -> Result<Value, String> {
+    let source = state
+        .data_dir
+        .as_ref()
+        .ok_or("Каталог данных не найден")?
+        .join("world.db");
+    magic_core::quest_studio::catalog(&source)
+}
+
+#[tauri::command]
+pub async fn quest_projects(state: State<'_, AppState>) -> Result<Value, String> {
+    state.with_entity_db(|db| magic_core::quest_studio::list(db))
+}
+
+#[tauri::command]
+pub async fn quest_save(
+    state: State<'_, AppState>,
+    id: String,
+    project: Value,
+    revision: String,
+) -> Result<Value, String> {
+    let source = state
+        .data_dir
+        .as_ref()
+        .ok_or("Каталог данных не найден")?
+        .join("world.db");
+    state.with_entity_db(|db| magic_core::quest_studio::save(&source, db, &id, &project, &revision))
+}
+
+#[tauri::command]
+pub async fn quest_delete(
+    state: State<'_, AppState>,
+    id: String,
+    revision: String,
+) -> Result<Value, String> {
+    state.with_entity_db(|db| magic_core::quest_studio::discard(db, &id, &revision))
+}

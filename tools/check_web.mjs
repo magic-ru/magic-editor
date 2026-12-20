@@ -97,6 +97,29 @@ try {
   const snapshot = await command(a, "quest_export", { revision: current.revision })
   assert(snapshot.count === 2 && snapshot.path.endsWith("/world.db"), "Сборка мира не создана")
   assert(await sha(join(workspace, snapshot.path)) !== sourceHash, "Черновики не попали в копию мира")
+  const catalog=await command(a,"quest_choices")
+  assert(catalog.npcs.some(n=>n.id==="504"),"Рашиф недоступен для новых заданий")
+  const project={
+    title:"Первый шаг картографа",description:"Открой карту мира.",giver:"504",finisher:"504",
+    minLevel:1,previous:"",interval:0,offer:"Есть работёнка?",startText:"Открой карту.",
+    answers:[{action:"accept",text:"Беру",reply:""},{action:"more",text:"Что за карта?",reply:"Карта мира."},{action:"exit",text:"Потом",reply:""}],
+    turnIn:"Карта открыта",finishText:"Отлично!",claim:"Получить награду",
+    objectives:[{kind:"Map",target:"",label:"Открыть карту",count:1}],
+    reward:{money:123,exp:5,honour:0,items:[{id:"727",count:1}]}
+  }
+  const input={id:"studio_map",project,revision:""}
+  await command(viewer,"quest_save",input,403)
+  const stored=await command(a,"quest_save",input)
+  await command(b,"quest_save",input,422)
+  await command(a,"quest_save",{...input,id:"impossible",project:{...project,answers:[]}},422)
+  assert((await command(b,"quest_projects")).some(q=>q.id===stored.id && q.project.title===project.title),"Нет сохранённого квеста")
+  const second=await command(a,"quest_save",{id:"studio_second",project:{...project,previous:stored.id},revision:""})
+  await command(a,"quest_save",{...stored,project:{...project,previous:second.id}},422)
+  await command(a,"quest_delete",stored,422)
+  const release=await command(a,"quest_export",{revision:(await plan()).revision})
+  assert(release.count===4,"Не все квесты попали в копию мира")
+  await command(a,"quest_delete",second)
+  await command(a,"quest_delete",stored)
   const facets = await command(a, "catalog_facets", { table: "items", fields: ["quality", "equipment_type"] })
   assert(facets.length === 2, "Фильтры недоступны")
   const rank = await command(a, "catalog_rows", { table: "ranks", filters: { class: "Rank::Achivement" }, limit: 100 })

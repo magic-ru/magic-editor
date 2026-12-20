@@ -222,6 +222,8 @@ fn run_command(a: App, h: HeaderMap, cmd: String, body: Option<Json<Value>>) -> 
             | "new_room_id"
             | "catalog_save"
             | "catalog_discard"
+            | "quest_save"
+            | "quest_delete"
             | "quest_export"
             | "quest_plan"
     );
@@ -424,7 +426,30 @@ fn run_command(a: App, h: HeaderMap, cmd: String, body: Option<Json<Value>>) -> 
             let _ = a.events.send(json!({"type":"entity-saved","table":table,"id":id,"revision":value["revision"],"draft":value["draft"]}).to_string());
             Ok(value)
         }
-        "quest_route" | "quest_plan" | "quest_export" => {
+        "quest_choices" => magic_core::quest_studio::catalog(&a.source)
+            .map_err(|msg| err(StatusCode::UNPROCESSABLE_ENTITY, "quest", &msg)),
+        "quest_save" | "quest_delete" => {
+            let id = args["id"]
+                .as_str()
+                .ok_or_else(|| err(StatusCode::BAD_REQUEST, "quest", "Не указано задание"))?;
+            let revision = args["revision"]
+                .as_str()
+                .ok_or_else(|| err(StatusCode::BAD_REQUEST, "quest", "Не указана версия"))?;
+            let mut db = a.db.lock().map_err(|_| {
+                err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "storage",
+                    "Хранилище недоступно",
+                )
+            })?;
+            if cmd == "quest_save" {
+                magic_core::quest_studio::save(&a.source, &mut db, id, &args["project"], revision)
+            } else {
+                magic_core::quest_studio::discard(&mut db, id, revision)
+            }
+            .map_err(|msg| err(StatusCode::UNPROCESSABLE_ENTITY, "quest", &msg))
+        }
+        "quest_projects" | "quest_route" | "quest_plan" | "quest_export" => {
             let db = a.db.lock().map_err(|_| {
                 err(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -440,6 +465,7 @@ fn run_command(a: App, h: HeaderMap, cmd: String, body: Option<Json<Value>>) -> 
                         err(StatusCode::BAD_REQUEST, "invalid", "Не указано задание")
                     })?,
                 ),
+                "quest_projects" => magic_core::quest_studio::list(&db),
                 "quest_plan" => magic_core::quest_export::plan(&db),
                 _ => magic_core::quest_export::export(
                     &a.source,
