@@ -712,7 +712,7 @@ export function EntityDetail({
       <div className="grid min-w-0 gap-4 2xl:grid-cols-[minmax(0,1fr)_18rem]">
         <section className="flex min-w-0 flex-col gap-4">
           {table === "quests" && (
-            <QuestRoute id={id} revision={record.revision} onNavigate={onNavigate} />
+            <QuestRoute editable={canEdit && !busy && !dirty && !remote && !record.sourceChanged} id={id} revision={record.revision} onNavigate={onNavigate} />
           )}
           {Editor && parsed && comparisonRecord ? (
             <div

@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react"
+import { Check, ChevronRight, Pencil, X } from "lucide-react"
 import {
   dialogAnswerClass,
   dialogOperatorTitle,
@@ -9,6 +9,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   questRoute,
+  catalogRecord,
+  catalogSave,
   type CatalogLink,
   type QuestRouteData,
 } from "@/lib/catalog-api"
@@ -17,6 +19,63 @@ type Props = {
   id: string
   revision: string
   onNavigate: (link: CatalogLink) => void
+  editable?: boolean
+}
+
+type EditorState = {
+  table: string
+  id: string
+  field: "message" | "text"
+  original: string
+  value: string
+  revision: string
+  pathIndex: number
+  stepIndex: number
+}
+
+function InlineEditor({
+  label,
+  value,
+  maxLength,
+  saving,
+  onChange,
+  onSave,
+  onCancel,
+}: {
+  label: string
+  value: string
+  maxLength?: number
+  saving: boolean
+  onChange: (value: string) => void
+  onSave: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div className="grid gap-1">
+      <textarea
+        maxLength={maxLength}
+        aria-label={label}
+        className="w-full rounded border bg-background p-2"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <div className="flex gap-1">
+        <Button size="sm" disabled={saving} onClick={onSave}>
+          <Check className="mr-1 size-4" />
+          Сохранить
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={saving}
+          onClick={onCancel}
+        >
+          <X className="mr-1 size-4" />
+          Отмена
+        </Button>
+      </div>
+    </div>
+  )
 }
 
 const kindLabel: Record<QuestRouteData["paths"][number]["kind"], string> = {
@@ -38,7 +97,12 @@ function conditionLabel(raw: string) {
   }
 }
 
-export function QuestRoute({ id, revision, onNavigate }: Props) {
+export function QuestRoute({
+  id,
+  revision,
+  onNavigate,
+  editable = false,
+}: Props) {
   const [result, setResult] = useState<{
     key: string
     data: QuestRouteData
@@ -48,6 +112,9 @@ export function QuestRoute({ id, revision, onNavigate }: Props) {
   )
   const [loading, setLoading] = useState(true)
   const [attempt, setAttempt] = useState(0)
+  const [editing, setEditing] = useState<EditorState | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState("")
   const key = `${id}\u0000${revision}`
 
   useEffect(() => {
@@ -83,6 +150,54 @@ export function QuestRoute({ id, revision, onNavigate }: Props) {
       ? `Диалоги · ${data.paths.length}   Связанные задания · ${data.previous.length + data.next.length}`
       : "Загружаем маршрут…"
 
+  const beginEdit = (
+    table: string,
+    recordId: string,
+    field: "message" | "text",
+    value: string,
+    pathIndex: number,
+    stepIndex: number
+  ) => {
+    setSaveError("")
+    setEditing({
+      table,
+      id: recordId,
+      field,
+      value,
+      original: value,
+      revision,
+      pathIndex,
+      stepIndex,
+    })
+  }
+  const saveEdit = async () => {
+    if (!editing || saving || editing.revision !== revision) return
+    setSaving(true)
+    setSaveError("")
+    try {
+      const record = await catalogRecord(editing.table, editing.id)
+      const attributes = record.attributes
+      if (!attributes) throw new Error("У записи нет редактируемых данных")
+      if ((record.effective[editing.field] ?? "") !== editing.original)
+        throw new Error(
+          "Текст изменился после открытия маршрута. Скопируйте свой вариант перед обновлением."
+        )
+      if (!editing.value.trim()) throw new Error("Введите текст реплики.")
+      await catalogSave(
+        editing.table,
+        editing.id,
+        { ...attributes, [editing.field]: editing.value },
+        record.revision
+      )
+      setEditing(null)
+      setAttempt((value) => value + 1)
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <details className="group/route min-w-0 rounded-lg border bg-card text-card-foreground">
       <summary className="cursor-pointer list-none px-3 py-2.5 [&::-webkit-details-marker]:hidden">
@@ -97,6 +212,14 @@ export function QuestRoute({ id, revision, onNavigate }: Props) {
         </span>
       </summary>
       <div className="grid min-w-0 gap-3 border-t px-3 py-3">
+        {saveError && (
+          <Alert variant="destructive">
+            <AlertTitle>Не удалось сохранить изменение</AlertTitle>
+            <AlertDescription className="break-words">
+              {saveError}
+            </AlertDescription>
+          </Alert>
+        )}
         {loading && !data && (
           <p className="text-sm text-muted-foreground">
             Загружаем связи квеста…
@@ -146,12 +269,97 @@ export function QuestRoute({ id, revision, onNavigate }: Props) {
                     className="min-w-0 rounded-md bg-muted/50 p-2 text-sm"
                     key={`${step.dialogId}-${step.answerId}-${index}`}
                   >
-                    <p className="break-words text-muted-foreground">
-                      {dialogPreviewText(step.message) || "Без реплики"}
-                    </p>
-                    <p className="mt-1 font-medium break-words">
-                      → {dialogPreviewText(step.text) || "Без ответа"}
-                    </p>
+                    {editing?.revision === revision &&
+                    editing.pathIndex === pathIndex &&
+                    editing.stepIndex === index &&
+                    editing.table === "dialogs" &&
+                    editing.id === step.dialogId &&
+                    editing.field === "message" ? (
+                      <InlineEditor
+                        label="Текст реплики"
+                        value={editing.value}
+                        saving={saving}
+                        onChange={(value) => setEditing({ ...editing, value })}
+                        onSave={() => void saveEdit()}
+                        onCancel={() => {
+                          setEditing(null)
+                          setSaveError("")
+                        }}
+                      />
+                    ) : (
+                      <p className="break-words text-muted-foreground">
+                        {dialogPreviewText(step.message) || "Без реплики"}
+                        {editable && (
+                          <Button
+                            disabled={editing?.revision === revision}
+                            aria-label="Редактировать реплику"
+                            className="ml-1 h-7 px-2"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              beginEdit(
+                                "dialogs",
+                                step.dialogId,
+                                "message",
+                                step.message,
+                                pathIndex,
+                                index
+                              )
+                            }
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                        )}
+                      </p>
+                    )}
+                    {editing?.revision === revision &&
+                    editing.pathIndex === pathIndex &&
+                    editing.stepIndex === index &&
+                    editing.table === "dialog_answers" &&
+                    editing.id === step.answerId &&
+                    editing.field === "text" ? (
+                      <div className="mt-1">
+                        <InlineEditor
+                          maxLength={300}
+                          label="Текст ответа"
+                          value={editing.value}
+                          saving={saving}
+                          onChange={(value) =>
+                            setEditing({ ...editing, value })
+                          }
+                          onSave={() => void saveEdit()}
+                          onCancel={() => {
+                            setEditing(null)
+                            setSaveError("")
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <p className="mt-1 font-medium break-words">
+                        → {dialogPreviewText(step.text) || "Без ответа"}
+                        {editable && (
+                          <Button
+                            disabled={editing?.revision === revision}
+                            aria-label="Редактировать ответ"
+                            className="ml-1 h-7 px-2"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              beginEdit(
+                                "dialog_answers",
+                                step.answerId,
+                                "text",
+                                step.text,
+                                pathIndex,
+                                index
+                              )
+                            }
+                          >
+                            <Pencil className="size-3.5" />
+                          </Button>
+                        )}
+                      </p>
+                    )}
                     <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                       <button
                         className="text-primary underline-offset-4 hover:underline"
