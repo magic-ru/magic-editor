@@ -269,6 +269,26 @@ afterEach(() => {
 })
 
 describe("controlled-форма DialogEditor", () => {
+  it("переключает класс квеста или перехода, сохраняя остальные поля attributes", () => {
+    const source = {
+      answer_id: "10",
+      dialog_id: "50",
+      class: "TakeQuest",
+      quest_id: "quest_a",
+      reqs: [["level_gt", 3]],
+      params: { keep: [1, "x"] },
+      unknown: { preserved: true },
+    }
+    const props = setup(source)
+    const nodes = render(props)
+    const selector = nodes.find(({ element }) => element.type === Select)
+    expect(selector).toBeDefined()
+    ;(selector!.element.props.onValueChange as (value: string) => void)(
+      "NextDialog"
+    )
+    expect(changed(props)).toEqual({ ...source, class: "NextDialog" })
+  })
+
   it("не пишет при открытии и передаёт FULL attributes без колонок effective", () => {
     const source = {
       dialog_id: "50",

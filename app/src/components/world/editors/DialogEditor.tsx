@@ -311,17 +311,56 @@ function DialogEditorForm({
             onChange={() => {}}
             description="Идентификатор записи доступен только для чтения."
           />
-          <ValueField
-            label="Класс записи"
-            value={classValue}
-            disabled
-            onChange={() => {}}
-            description={
-              answerMode
-                ? `${classInfo.label}. class является частью идентичности ответа и не меняется.`
-                : "class и schema доступны только для чтения."
-            }
-          />
+          {answerMode &&
+          ["TakeQuest", "TurninQuest", "NextDialog"].includes(
+            String(classValue)
+          ) ? (
+            <Field>
+              <FieldLabel htmlFor="dialog-answer-class">
+                Класс записи
+              </FieldLabel>
+              <Select
+                value={String(classValue)}
+                disabled={blocked}
+                onValueChange={(next) => change("class", next)}
+              >
+                <SelectTrigger id="dialog-answer-class">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Действие ответа</SelectLabel>
+                    <SelectItem value="TakeQuest">
+                      Выдача квеста · TakeQuest
+                    </SelectItem>
+                    <SelectItem value="TurninQuest">
+                      Сдача квеста · TurninQuest
+                    </SelectItem>
+                    <SelectItem value="NextDialog">
+                      Переход к диалогу · NextDialog
+                    </SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <FieldDescription>
+                Смена типа сохраняет остальные поля. Для выдачи и сдачи нужен
+                quest_id. Для перехода нужен params.next_dialog_id. Условия reqs
+                остаются отдельными и сохраняются без изменений.
+              </FieldDescription>
+            </Field>
+          ) : (
+            <ValueField
+              label="Класс записи"
+              value={classValue}
+              disabled
+              onChange={() => {}}
+              description={
+                answerMode
+                  ? `${classInfo.label}. Смена доступна только между выдачей квеста, сдачей квеста и переходом.`
+                  : "class и schema доступны только для чтения."
+              }
+            />
+          )}
         </FieldGroup>
       </FieldSet>
 

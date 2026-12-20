@@ -513,7 +513,7 @@ export function validateDialogAttributes(
       errors.push(`Нельзя удалить существующее поле attributes.${key}.`)
   }
   const primary = table === "dialog_answers" ? "answer_id" : "dialog_id"
-  for (const key of [primary, "class", "schema"]) {
+  for (const key of (table === "dialog_answers" ? [primary, "schema"] : [primary, "class", "schema"])) {
     if (
       dialogHas(original, key) &&
       JSON.stringify(attributes[key]) !== JSON.stringify(original[key])
@@ -540,6 +540,40 @@ export function validateDialogAttributes(
     }
   }
   if (table !== "dialog_answers") return errors
+  if (
+    changed("class") &&
+    !["TakeQuest", "TurninQuest", "NextDialog"].includes(
+      String(dialogValue(attributes, effective, "class"))
+    )
+  ) {
+    errors.push(
+      "class: разрешён переход только между TakeQuest, TurninQuest и NextDialog."
+    )
+  }
+  if (changed("class")) {
+    const nextClass = dialogValue(attributes, effective, "class")
+    if (nextClass === "TakeQuest" || nextClass === "TurninQuest") {
+      const questId = dialogValue(attributes, effective, "quest_id")
+      if (questId === null || questId === undefined || questId === "")
+        errors.push(
+          `${nextClass === "TakeQuest" ? "Выдача" : "Сдача"} квеста: укажите quest_id.`
+        )
+    }
+    if (nextClass === "NextDialog") {
+      const params = dialogObject(dialogValue(attributes, effective, "params"))
+      const nextDialogId = params?.next_dialog_id
+      if (
+        nextDialogId === null ||
+        nextDialogId === undefined ||
+        nextDialogId === ""
+      )
+        errors.push("Переход к диалогу: укажите params.next_dialog_id.")
+      else if (!integerId(nextDialogId))
+        errors.push(
+          "Переход к диалогу: params.next_dialog_id должен быть числовым ID."
+        )
+    }
+  }
   if (
     changed("dialog_id") &&
     !integerId(dialogValue(attributes, effective, "dialog_id"))

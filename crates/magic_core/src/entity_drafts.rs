@@ -63,7 +63,7 @@ fn base_revision(table: &str, record: &CatalogRecord) -> String {
     ))
 }
 
-fn source_revision(table: &str, record: &CatalogRecord) -> String {
+pub(crate) fn source_revision(table: &str, record: &CatalogRecord) -> String {
     hash(&format!(
         "{table}\0{}\0{}",
         record.id,
@@ -141,7 +141,7 @@ fn refresh_mismatches(record: &mut Value, attrs: &Value) {
     }
 }
 
-fn validate_attributes(
+pub(crate) fn validate_attributes(
     table: &str,
     record: &CatalogRecord,
     current: &Value,
@@ -185,6 +185,20 @@ fn validate_attributes(
     for identity in [primary, "class", "schema"] {
         let original_value = original.and_then(|value| value.get(identity));
         let expected = original_value.or_else(|| record.effective.get(identity));
+        // These three actions share the same answer identity and schema.
+        let switchable = |v: Option<&Value>| {
+            matches!(
+                v.and_then(Value::as_str),
+                Some("TakeQuest" | "TurninQuest" | "NextDialog")
+            )
+        };
+        if table == "dialog_answers"
+            && identity == "class"
+            && switchable(expected)
+            && switchable(object.get(identity))
+        {
+            continue;
+        }
         if (original_value.is_some() && object.get(identity) != expected)
             || object
                 .get(identity)

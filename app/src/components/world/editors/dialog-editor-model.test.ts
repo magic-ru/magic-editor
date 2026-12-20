@@ -318,9 +318,7 @@ describe("данные специализированного редактора
         record.effective,
         record
       )
-    ).toContain(
-      "Поле class является идентификатором и доступно только для чтения."
-    )
+    ).toContain("Переход к диалогу: укажите params.next_dialog_id.")
     expect(
       validateDialogAttributes(
         "dialog_answers",
@@ -337,6 +335,49 @@ describe("данные специализированного редактора
         record
       ).join(" ")
     ).toContain("исходный тип")
+  })
+
+  it("разрешает только три переключаемых класса и требует целевое поле нового действия", () => {
+    const original = {
+      answer_id: "10",
+      dialog_id: "50",
+      class: "TakeQuest",
+      schema: "DialogAnswer",
+      quest_id: "q1",
+      reqs: [["level_gt", 3]],
+      params: { keep: true },
+    }
+    const record = answer("10", original)
+    expect(
+      validateDialogAttributes(
+        "dialog_answers",
+        { ...original, class: "TurninQuest", quest_id: null },
+        record.effective,
+        record
+      )
+    ).toContain("Сдача квеста: укажите quest_id.")
+    expect(
+      validateDialogAttributes(
+        "dialog_answers",
+        {
+          ...original,
+          class: "NextDialog",
+          params: { keep: true, next_dialog_id: "51" },
+        },
+        record.effective,
+        record
+      )
+    ).toEqual([])
+    expect(
+      validateDialogAttributes(
+        "dialog_answers",
+        { ...original, class: "InteractObject" },
+        record.effective,
+        record
+      )
+    ).toContain(
+      "class: разрешён переход только между TakeQuest, TurninQuest и NextDialog."
+    )
   })
 
   it("не принимает удаление исходных ключей и смену типа ID внутри params", () => {
