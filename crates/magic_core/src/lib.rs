@@ -1,0 +1,20 @@
+//! Ядро редактора игровых данных Magic: формат комнат, чтение и запись `world.db`.
+
+pub mod catalog;
+pub mod collaboration;
+pub mod entity_drafts;
+pub mod error;
+pub mod grid;
+pub mod model;
+pub mod rle;
+pub mod store;
+pub mod validate;
+pub mod workspace;
+
+pub use catalog::{
+    Catalog, CatalogEdge, CatalogLink, CatalogLinks, CatalogMismatch, CatalogRecord, CatalogRows,
+    CatalogTable, CatalogWarning,
+};
+pub use error::{Error, Result};
+pub use model::{Room, RoomObject};
+pub use store::{SaveMode, SaveReport, Store};

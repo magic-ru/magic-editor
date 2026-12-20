@@ -1,0 +1,17 @@
+/target/
+*.log
+.DS_Store
+Thumbs.db
+viewer/data/
+viewer/assets/
+data/
+workspace/
+__pycache__/
+
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
